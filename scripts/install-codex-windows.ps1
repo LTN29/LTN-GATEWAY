@@ -171,6 +171,54 @@ function Get-OrCreateClientId {
   return $clientId
 }
 
+# 🎭 Playwright MCP (github.com/microsoft/playwright-mcp) cho mọi máy: cài 1 lần vào <CODEX_HOME>\playwright-mcp, ghim phiên bản
+# (không tải lại mỗi lần mở Codex, không tự nhảy bản mới), dùng Chrome đã cài – không có thì Edge (Windows luôn có).
+# Lỗi gì cũng chỉ bỏ qua Playwright, không làm dừng bộ cài. Tắt: biến môi trường SIMI_NO_PLAYWRIGHT=1.
+$PlaywrightMcpVersion = "0.0.86"
+function Install-PlaywrightMcp {
+  param([string]$CodexHome)
+  if ($env:SIMI_NO_PLAYWRIGHT -eq "1") { Write-Host "  Playwright: bỏ qua (SIMI_NO_PLAYWRIGHT=1)"; return "" }
+  try {
+    $node = Get-Command node -ErrorAction SilentlyContinue
+    if (-not $node) { Write-Warning "Playwright: chưa có Node.js – bỏ qua."; return "" }
+    $npm = Join-Path (Split-Path -Parent $node.Source) "npm.cmd"
+    if (-not (Test-Path -LiteralPath $npm)) {
+      $npmCmd = Get-Command npm.cmd -ErrorAction SilentlyContinue
+      if (-not $npmCmd) { Write-Warning "Playwright: không thấy npm – bỏ qua."; return "" }
+      $npm = $npmCmd.Source
+    }
+    $dir = Join-Path $CodexHome "playwright-mcp"
+    $cli = Join-Path $dir "node_modules\@playwright\mcp\cli.js"
+    $pkgJson = Join-Path $dir "node_modules\@playwright\mcp\package.json"
+    $have = ""
+    if (Test-Path -LiteralPath $pkgJson) { try { $have = [string](Get-Content -Raw -LiteralPath $pkgJson | ConvertFrom-Json).version } catch {} }
+    if ($have -ne $PlaywrightMcpVersion) {
+      New-Item -ItemType Directory -Force -Path $dir | Out-Null
+      Write-Host "  Playwright MCP ${PlaywrightMcpVersion}: đang cài..."
+      $npmExit = Invoke-NativeQuiet -FilePath $npm -Arguments @('install', '--prefix', $dir, '--no-audit', '--no-fund', '--loglevel=error', "@playwright/mcp@$PlaywrightMcpVersion")
+      if ($npmExit -ne 0 -or -not (Test-Path -LiteralPath $cli)) { Write-Warning "Playwright: cài không thành công – bỏ qua, chạy Repair để thử lại."; return "" }
+    }
+    $chrome = @($env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:LOCALAPPDATA) | Where-Object { $_ } |
+      ForEach-Object { Join-Path $_ "Google\Chrome\Application\chrome.exe" } |
+      Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+    $pwArgs = @('"' + (Escape-TomlString $cli) + '"')
+    if (-not $chrome) { $pwArgs += @('"--browser"', '"msedge"') }
+    Write-Host "  Playwright MCP: sẵn sàng ($(if ($chrome) { 'Chrome' } else { 'Edge' }))"
+    return @"
+
+
+[mcp_servers.playwright]
+command = "$(Escape-TomlString $node.Source)"
+args = [$($pwArgs -join ', ')]
+startup_timeout_sec = 60
+tool_timeout_sec = 600
+"@
+  } catch {
+    Write-Warning "Playwright: $($_.Exception.Message) – bỏ qua."
+    return ""
+  }
+}
+
 # Văn Phòng AI chạy bộ cài ẩn: in mốc "[SIMI-STEP] <bước>" để app hiện đúng bước đang làm (chạy bằng lệnh thì không in)
 function Write-SimiStep {
   param([string]$Id)
@@ -270,7 +318,7 @@ function Update-CodexConfig {
     }
 
     $managesWorkBrowser = $ManagedTableContent -match '(?m)^\s*\[plugins\."browser@openai-bundled"\]\s*$'
-    if ($line -match '^\s*\[(?:model_providers\.ltn_gateway(?:\.auth)?|mcp_servers\.simi_browser)\]\s*$' -or
+    if ($line -match '^\s*\[(?:model_providers\.ltn_gateway(?:\.auth)?|mcp_servers\.simi_browser|mcp_servers\.playwright)\]\s*$' -or
         ($managesWorkBrowser -and $line -match '^\s*\[plugins\."(?:browser|chrome)@openai-bundled"\]\s*$')) {
       $insideManagedTable = $true
       $section = "tables"
@@ -1495,6 +1543,7 @@ Install-BrowserBridge -CodexHome $codexHome -BinDir $binDir -GatewayBaseUrl $Gat
 Install-SimiChromeShortcut -CodexHome $codexHome
 Install-LocalTools -CodexHome $codexHome -BinDir $binDir -GatewayBaseUrl $GatewayBaseUrl -PdfRuntimeReady $pdfRuntimeReady
 Install-SimiAutoUpdate -CodexHome $codexHome -GatewayBaseUrl $GatewayBaseUrl
+$playwrightTable = Install-PlaywrightMcp -CodexHome $codexHome
 Write-SimiStep "config"
 
 $existingConfig = ""
@@ -1572,7 +1621,7 @@ env_http_headers = { "X-LTN-Client-ID" = "LTN_CLIENT_ID" }
 command = "$escapedNodeCommand"
 args = ["$escapedBrowserMcpPath"]
 startup_timeout_sec = 20
-tool_timeout_sec = 600$workBrowserConfig
+tool_timeout_sec = 600$playwrightTable$workBrowserConfig
 # END LTN CODEX MANAGED TABLES
 "@
 

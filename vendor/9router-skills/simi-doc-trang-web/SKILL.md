@@ -17,6 +17,10 @@ fetch là trang xác minh, CAPTCHA, đăng nhập hoặc nội dung rỗng, dừ
 chuyển sang `simi-trinh-duyet`. Không thử curl, wget, r.jina.ai hay API riêng
 của website để né.
 
+Trang công khai dựng bằng JavaScript (fetch trả rỗng / chỉ có khung) và phiên có MCP `playwright`:
+mở bằng `playwright.browser_navigate` rồi `browser_snapshot` (xem `simi-trinh-duyet`, mục Playwright).
+Vẫn không dùng cho sàn TMĐT / mạng xã hội; gặp captcha hay bị chặn thì dừng.
+
 Ưu tiên công cụ mở/đọc URL đã có trong phiên. Trang cần login dùng
 `simi-trinh-duyet` và profile của user; Gateway fetch không có phiên login đó.
 Với Gateway được cấp quyền, discover `ltn-9router GET /models/web`, chọn mục

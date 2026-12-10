@@ -581,6 +581,44 @@ has_chatgpt_codex_auth() {
     grep -Eq '"tokens"[[:space:]]*:[[:space:]]*\{' "${auth_path}"
 }
 
+# Playwright MCP (github.com/microsoft/playwright-mcp) cho moi may: cai 1 lan vao ${CODEX_HOME}/playwright-mcp, ghim phien ban,
+# dung Google Chrome da cai (Mac khong co Chrome thi Edge). Loi gi cung chi bo qua Playwright. Tat: SIMI_NO_PLAYWRIGHT=1.
+PLAYWRIGHT_MCP_VERSION="0.0.86"
+PLAYWRIGHT_TOML=""
+install_playwright_mcp() {
+  PLAYWRIGHT_TOML=""
+  if [ "${SIMI_NO_PLAYWRIGHT:-}" = "1" ]; then echo "  Playwright: bo qua (SIMI_NO_PLAYWRIGHT=1)"; return 0; fi
+  local node npm dir cli have browser_args=""
+  node="${RUNTIME_NODE_CMD:-}"
+  if [ -z "${node}" ] || [ ! -x "${node}" ]; then echo "  Playwright: chua co Node.js - bo qua" >&2; return 0; fi
+  npm="$(dirname "${node}")/npm"
+  if [ ! -x "${npm}" ]; then npm="$(command -v npm 2>/dev/null || true)"; fi
+  if [ -z "${npm}" ]; then echo "  Playwright: khong thay npm - bo qua" >&2; return 0; fi
+  if [ "$(uname -s)" = "Darwin" ]; then
+    if [ -d "/Applications/Google Chrome.app" ] || [ -d "${HOME}/Applications/Google Chrome.app" ]; then
+      browser_args=""
+    elif [ -d "/Applications/Microsoft Edge.app" ]; then
+      browser_args=', "--browser", "msedge"'
+    else
+      echo "  Playwright: may chua co Google Chrome / Edge - bo qua" >&2; return 0
+    fi
+  elif ! command -v google-chrome >/dev/null 2>&1 && ! command -v google-chrome-stable >/dev/null 2>&1; then
+    echo "  Playwright: may chua co Google Chrome - bo qua" >&2; return 0
+  fi
+  dir="${CODEX_HOME}/playwright-mcp"
+  cli="${dir}/node_modules/@playwright/mcp/cli.js"
+  have="$("${node}" -e 'try{process.stdout.write(String(require(process.argv[1]).version))}catch(e){}' "${dir}/node_modules/@playwright/mcp/package.json" 2>/dev/null || true)"
+  if [ "${have}" != "${PLAYWRIGHT_MCP_VERSION}" ]; then
+    mkdir -p "${dir}"
+    echo "  Playwright MCP ${PLAYWRIGHT_MCP_VERSION}: dang cai..."
+    if ! PATH="$(dirname "${node}"):${PATH}" "${npm}" install --prefix "${dir}" --no-audit --no-fund --loglevel=error "@playwright/mcp@${PLAYWRIGHT_MCP_VERSION}" >/dev/null 2>&1 || [ ! -f "${cli}" ]; then
+      echo "  Playwright: cai khong thanh cong - bo qua, chay Repair de thu lai" >&2; return 0
+    fi
+  fi
+  PLAYWRIGHT_TOML=$'\n\n[mcp_servers.playwright]\ncommand = "'"$(escape_toml "${node}")"$'"\nargs = ["'"$(escape_toml "${cli}")"'"'"${browser_args}"$']\nenv_vars = ["DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP"]\nstartup_timeout_sec = 60\ntool_timeout_sec = 600'
+  echo "  Playwright MCP: san sang"
+}
+
 merge_config() {
   local client_id="$1"
   local backup tmp escaped_base escaped_model escaped_helper escaped_node escaped_browser_mcp
@@ -653,7 +691,7 @@ merge_config() {
         if ($0 ~ /^[[:space:]]*\[/) { legacy=0 }
         else { next }
       }
-      /^[[:space:]]*\[(model_providers\.ltn_gateway(\.auth)?|mcp_servers\.simi_browser)\][[:space:]]*$/ {
+      /^[[:space:]]*\[(model_providers\.ltn_gateway(\.auth)?|mcp_servers\.simi_browser|mcp_servers\.playwright)\][[:space:]]*$/ {
         legacy=1
         section="tables"
         next
@@ -703,7 +741,7 @@ command = "${escaped_node}"
 args = ["${escaped_browser_mcp}"]
 env_vars = ["DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP"]
 startup_timeout_sec = 20
-tool_timeout_sec = 600${work_browser_config}
+tool_timeout_sec = 600${PLAYWRIGHT_TOML}${work_browser_config}
 # END LTN CODEX MANAGED TABLES
 EOF
     cat "${preserved_tables}"
@@ -763,7 +801,7 @@ remove_managed_config() {
       if ($0 ~ /^[[:space:]]*\[/) { legacy=0 }
       else { next }
     }
-    /^[[:space:]]*\[(model_providers\.ltn_gateway(\.auth)?|mcp_servers\.simi_browser)\][[:space:]]*$/ {
+    /^[[:space:]]*\[(model_providers\.ltn_gateway(\.auth)?|mcp_servers\.simi_browser|mcp_servers\.playwright)\][[:space:]]*$/ {
       legacy=1
       section="tables"
       next
@@ -1652,6 +1690,7 @@ install_or_repair() {
   fetch_and_validate_gateway
   client_id="$(get_or_create_client_id)"
   store_credential
+  install_playwright_mcp
   merge_config "${client_id}"
   simi_step skills
   echo "[7/7] Cai full skill 9Router..."

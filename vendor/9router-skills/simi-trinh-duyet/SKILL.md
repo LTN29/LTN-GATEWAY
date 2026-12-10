@@ -42,6 +42,34 @@ từng bước (chậm gấp nhiều lần vì mỗi bước phải gửi ảnh 
    trang vẽ bằng canvas. Trang cần đăng nhập → `browser_open_window` cho người
    dùng tự đăng nhập, rồi làm tiếp.
 
+## Playwright – khi phiên có MCP `playwright`
+
+Người dùng có thể bật **Playwright** (microsoft/playwright-mcp) trong Văn Phòng AI → 🔌 Kết nối.
+Đó là cửa sổ Chrome riêng do bạn điều khiển (hồ sơ riêng, nhớ đăng nhập). Có công cụ này thì chia việc:
+
+| Việc | Dùng |
+|---|---|
+| Bài viết / tài liệu công khai | `simi_browser.web_fetch` (nhanh nhất) |
+| Trang đã đăng nhập trong Trình duyệt SIMI (Shopee seller, Facebook, SharePoint, Canva…), người dùng cần nhìn thấy | Trình duyệt SIMI như các mục trên |
+| Việc nhiều bước / lặp lại: đăng hoặc sửa nhiều sản phẩm, điền nhiều dòng, lấy bảng qua nhiều trang | `playwright` – chạy cả vòng lặp trong 1 lần `browser_run_code` |
+| Trang JS nặng mà `web_fetch` trả rỗng (trang công khai, không phải sàn TMĐT / mạng xã hội) | `playwright.browser_navigate` → `browser_snapshot` |
+| Tải tệp lên, chụp toàn trang, lưu PDF, kiểm tra web của mình (lỗi console, request mạng, giao diện điện thoại) | `playwright` |
+
+Cách dùng nhanh:
+- **Việc lặp:** viết MỘT đoạn mã Playwright cho `browser_run_code` (bản mới tên `browser_run_code_unsafe`):
+  `page.goto`, `page.getByRole(...)` / `locator`, `fill`, `click`, `waitFor`…, chạy hết vòng lặp và trả JSON gọn.
+  Một lần gọi thay cho hàng chục lượt click / type, nhanh hơn rất nhiều. Mã chỉ thao tác trên trang: không đọc / ghi file
+  trên máy, không đọc cookie, mật khẩu hay localStorage của tài khoản.
+- **Thao tác lẻ:** `browser_navigate` → `browser_snapshot` (mã `ref`) → `browser_fill_form` gộp nhiều ô trong 1 lần,
+  `browser_click`, `browser_select_option`, `browser_file_upload`. Chờ bằng `browser_wait_for {text}`, không chờ cố định.
+- **Đăng nhập:** mở trang đăng nhập trong cửa sổ Playwright rồi nhờ người dùng tự đăng nhập (một lần, lần sau tự nhớ).
+  Không tự gõ mật khẩu hay OTP.
+- **Nút gửi / đăng / thanh toán / xoá / đổi cài đặt:** hỏi người dùng trước, được đồng ý mới bấm.
+- **Captcha, trang xác minh, "unusual traffic", 403 / bị chặn:** DỪNG và báo người dùng. Không giải captcha, không đổi
+  công cụ hay cách gọi để né chặn, không dùng Playwright để quét hàng loạt sàn TMĐT / mạng xã hội (Shopee, TikTok Shop,
+  Lazada, Facebook…) lấy dữ liệu.
+- Xong việc gọi `browser_close`.
+
 ## Browser-first sites (mandatory)
 
 Use simi_browser.browser_read_pages FIRST, without trying anything else, when

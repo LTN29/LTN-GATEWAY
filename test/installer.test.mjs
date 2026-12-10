@@ -253,8 +253,8 @@ test("installers disable OpenAI Work browser plugins for Gateway API-key logins"
   // Must not depend on a ChatGPT auth.json: stale logins still break Work browser.
   assert.doesNotMatch(windows, /if \(-not \(Test-ChatGptCodexAuth/);
   assert.doesNotMatch(unix, /if ! has_chatgpt_codex_auth; then/);
-  assert.match(windows, /tool_timeout_sec = 600\$workBrowserConfig\r?\n# END LTN CODEX MANAGED TABLES/);
-  assert.match(unix, /tool_timeout_sec = 600\$\{work_browser_config\}\r?\n# END LTN CODEX MANAGED TABLES/);
+  assert.match(windows, /tool_timeout_sec = 600\$playwrightTable\$workBrowserConfig\r?\n# END LTN CODEX MANAGED TABLES/);
+  assert.match(unix, /tool_timeout_sec = 600\$\{PLAYWRIGHT_TOML\}\$\{work_browser_config\}\r?\n# END LTN CODEX MANAGED TABLES/);
 });
 
 test("Windows installer: lỗi ensurepip / pip không làm dừng cả bộ cài SIMI", async () => {
@@ -282,4 +282,27 @@ test("Bộ cài: chạy từ Văn Phòng AI in mốc từng bước và cài plu
   const unix = await readFile(new URL("../scripts/install-codex-unix.sh", import.meta.url), "utf8");
   assert.match(unix, /simi_step codex[\s\S]*simi_step tools[\s\S]*simi_step skills[\s\S]*simi_step config/);
   assert.match(unix, /\(install_common_codex_plugins <\/dev\/null >\/dev\/null 2>&1 &\)/, "plugin nền không giữ luồng ra của bộ cài");
+});
+
+test("Bộ cài: Playwright MCP cho mọi máy – ghim phiên bản, cài cục bộ, lỗi chỉ bỏ qua, có thể tắt", async () => {
+  const windows = await readFile(installerUrl, "utf8");
+  const unix = await readFile(new URL("../scripts/install-codex-unix.sh", import.meta.url), "utf8");
+  const winVer = windows.match(/\$PlaywrightMcpVersion = "(\d+\.\d+\.\d+)"/);
+  const unixVer = unix.match(/PLAYWRIGHT_MCP_VERSION="(\d+\.\d+\.\d+)"/);
+  assert.ok(winVer && unixVer, "ghim phiên bản cụ thể, không @latest");
+  assert.equal(winVer[1], unixVer[1], "Windows và Mac/Linux cùng một phiên bản");
+  for (const s of [windows, unix]) {
+    assert.match(s, /\[mcp_servers\.playwright\]/);
+    assert.match(s, /node_modules[\\/]+@playwright[\\/]+mcp[\\/]+cli\.js/);
+    assert.match(s, /SIMI_NO_PLAYWRIGHT/);
+    assert.doesNotMatch(s, /@playwright\/mcp@latest/);
+  }
+  // bảng cũ phải được gỡ trước khi ghi lại để không bị trùng [mcp_servers.playwright]
+  assert.match(windows, /mcp_servers\\\.simi_browser\|mcp_servers\\\.playwright\)/);
+  assert.equal((unix.match(/mcp_servers\\\.simi_browser\|mcp_servers\\\.playwright\)/g) || []).length, 2);
+  assert.match(windows, /tool_timeout_sec = 600\$playwrightTable\$workBrowserConfig/);
+  assert.match(unix, /tool_timeout_sec = 600\$\{PLAYWRIGHT_TOML\}\$\{work_browser_config\}/);
+  assert.match(windows, /\$playwrightTable = Install-PlaywrightMcp -CodexHome \$codexHome\r?\nWrite-SimiStep "config"/);
+  assert.match(unix, /install_playwright_mcp\n  merge_config/);
+  assert.match(windows, /Write-Warning "Playwright: \$\(\$_\.Exception\.Message\) – bỏ qua\."/, "lỗi không làm dừng bộ cài");
 });
