@@ -219,6 +219,37 @@ tool_timeout_sec = 600
   }
 }
 
+# Camofox MCP (github.com/jo-inc/camofox-browser) cho ca cong ty - trinh duyet chong phat hien, dung khi Playwright bi chan:
+# server Camofox chay tren may chu Gateway (Docker, cong 9377); adapter MCP chay bang npx tren may nguoi dung.
+# Bat: dat bien moi truong CAMOFOX_BASE_URL (vd: http://<may-chu>:9377) + CAMOFOX_ACCESS_KEY (key cua server) truoc khi chay bo cai.
+# Chua dat CAMOFOX_BASE_URL thi bo qua (khong ghi bang) - khoi lam Codex cho timeout moi lan mo. Tat han: SIMI_NO_CAMOFOX=1.
+function Install-CamofoxMcp {
+  if ($env:SIMI_NO_CAMOFOX -eq "1") { Write-Host "  Camofox: bỏ qua (SIMI_NO_CAMOFOX=1)"; return "" }
+  try {
+    $baseUrl = [Environment]::GetEnvironmentVariable("CAMOFOX_BASE_URL", "User")
+    if (-not $baseUrl) { $baseUrl = $env:CAMOFOX_BASE_URL }
+    if (-not $baseUrl) { Write-Host "  Camofox: chưa đặt CAMOFOX_BASE_URL – bỏ qua (đặt biến rồi chạy Repair để thêm)."; return "" }
+    $accessKey = [Environment]::GetEnvironmentVariable("CAMOFOX_ACCESS_KEY", "User")
+    if (-not $accessKey) { $accessKey = $env:CAMOFOX_ACCESS_KEY }
+    $envTable = 'env = { CAMOFOX_BASE_URL = "' + (Escape-TomlString $baseUrl) + '"'
+    if ($accessKey) { $envTable += ', CAMOFOX_ACCESS_KEY = "' + (Escape-TomlString $accessKey) + '"' }
+    $envTable += ' }'
+    Write-Host "  Camofox MCP: sẵn sàng ($baseUrl)"
+    return @"
+
+[mcp_servers.camofox]
+command = "npx"
+args = ["-y", "@askjo/camofox-browser-mcp"]
+$envTable
+startup_timeout_sec = 120
+tool_timeout_sec = 120
+"@
+  } catch {
+    Write-Warning "Camofox: $($_.Exception.Message) – bỏ qua."
+    return ""
+  }
+}
+
 # Văn Phòng AI chạy bộ cài ẩn: in mốc "[SIMI-STEP] <bước>" để app hiện đúng bước đang làm (chạy bằng lệnh thì không in)
 function Write-SimiStep {
   param([string]$Id)
@@ -318,7 +349,7 @@ function Update-CodexConfig {
     }
 
     $managesWorkBrowser = $ManagedTableContent -match '(?m)^\s*\[plugins\."browser@openai-bundled"\]\s*$'
-    if ($line -match '^\s*\[(?:model_providers\.ltn_gateway(?:\.auth)?|mcp_servers\.simi_browser|mcp_servers\.playwright)\]\s*$' -or
+    if ($line -match '^\s*\[(?:model_providers\.ltn_gateway(?:\.auth)?|mcp_servers\.simi_browser|mcp_servers\.playwright|mcp_servers\.camofox)\]\s*$' -or
         ($managesWorkBrowser -and $line -match '^\s*\[plugins\."(?:browser|chrome)@openai-bundled"\]\s*$')) {
       $insideManagedTable = $true
       $section = "tables"
@@ -1544,6 +1575,7 @@ Install-SimiChromeShortcut -CodexHome $codexHome
 Install-LocalTools -CodexHome $codexHome -BinDir $binDir -GatewayBaseUrl $GatewayBaseUrl -PdfRuntimeReady $pdfRuntimeReady
 Install-SimiAutoUpdate -CodexHome $codexHome -GatewayBaseUrl $GatewayBaseUrl
 $playwrightTable = Install-PlaywrightMcp -CodexHome $codexHome
+$camofoxTable = Install-CamofoxMcp -CodexHome $codexHome
 Write-SimiStep "config"
 
 $existingConfig = ""
@@ -1621,7 +1653,7 @@ env_http_headers = { "X-LTN-Client-ID" = "LTN_CLIENT_ID" }
 command = "$escapedNodeCommand"
 args = ["$escapedBrowserMcpPath"]
 startup_timeout_sec = 20
-tool_timeout_sec = 600$playwrightTable$workBrowserConfig
+tool_timeout_sec = 600$playwrightTable$camofoxTable$workBrowserConfig
 # END LTN CODEX MANAGED TABLES
 "@
 

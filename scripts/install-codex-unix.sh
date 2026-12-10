@@ -619,6 +619,22 @@ install_playwright_mcp() {
   echo "  Playwright MCP: san sang"
 }
 
+# Camofox MCP (github.com/jo-inc/camofox-browser) cho ca cong ty - trinh duyet chong phat hien, dung khi Playwright bi chan:
+# server Camofox chay tren may chu Gateway (Docker, cong 9377); adapter MCP chay bang npx tren may nguoi dung.
+# Bat: dat bien moi truong CAMOFOX_BASE_URL (vd: http://<may-chu>:9377) + CAMOFOX_ACCESS_KEY (key cua server) truoc khi chay bo cai.
+# Chua dat CAMOFOX_BASE_URL thi bo qua (khong ghi bang). Tat han: SIMI_NO_CAMOFOX=1.
+CAMOFOX_TOML=""
+install_camofox_mcp() {
+  CAMOFOX_TOML=""
+  if [ "${SIMI_NO_CAMOFOX:-}" = "1" ]; then echo "  Camofox: bo qua (SIMI_NO_CAMOFOX=1)"; return 0; fi
+  if [ -z "${CAMOFOX_BASE_URL:-}" ]; then echo "  Camofox: chua dat CAMOFOX_BASE_URL - bo qua (dat bien roi chay Repair de them)"; return 0; fi
+  local env_part
+  env_part="CAMOFOX_BASE_URL = \"$(escape_toml "${CAMOFOX_BASE_URL}")\""
+  if [ -n "${CAMOFOX_ACCESS_KEY:-}" ]; then env_part="${env_part}, CAMOFOX_ACCESS_KEY = \"$(escape_toml "${CAMOFOX_ACCESS_KEY}")\""; fi
+  CAMOFOX_TOML=$'\n\n[mcp_servers.camofox]\ncommand = "npx"\nargs = ["-y", "@askjo/camofox-browser-mcp"]\nenv = { '"${env_part}"$' }\nstartup_timeout_sec = 120\ntool_timeout_sec = 120'
+  echo "  Camofox MCP: san sang (${CAMOFOX_BASE_URL})"
+}
+
 merge_config() {
   local client_id="$1"
   local backup tmp escaped_base escaped_model escaped_helper escaped_node escaped_browser_mcp
@@ -691,7 +707,7 @@ merge_config() {
         if ($0 ~ /^[[:space:]]*\[/) { legacy=0 }
         else { next }
       }
-      /^[[:space:]]*\[(model_providers\.ltn_gateway(\.auth)?|mcp_servers\.simi_browser|mcp_servers\.playwright)\][[:space:]]*$/ {
+      /^[[:space:]]*\[(model_providers\.ltn_gateway(\.auth)?|mcp_servers\.simi_browser|mcp_servers\.playwright|mcp_servers\.camofox)\][[:space:]]*$/ {
         legacy=1
         section="tables"
         next
@@ -741,7 +757,7 @@ command = "${escaped_node}"
 args = ["${escaped_browser_mcp}"]
 env_vars = ["DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP"]
 startup_timeout_sec = 20
-tool_timeout_sec = 600${PLAYWRIGHT_TOML}${work_browser_config}
+tool_timeout_sec = 600${PLAYWRIGHT_TOML}${CAMOFOX_TOML}${work_browser_config}
 # END LTN CODEX MANAGED TABLES
 EOF
     cat "${preserved_tables}"
@@ -801,7 +817,7 @@ remove_managed_config() {
       if ($0 ~ /^[[:space:]]*\[/) { legacy=0 }
       else { next }
     }
-    /^[[:space:]]*\[(model_providers\.ltn_gateway(\.auth)?|mcp_servers\.simi_browser|mcp_servers\.playwright)\][[:space:]]*$/ {
+    /^[[:space:]]*\[(model_providers\.ltn_gateway(\.auth)?|mcp_servers\.simi_browser|mcp_servers\.playwright|mcp_servers\.camofox)\][[:space:]]*$/ {
       legacy=1
       section="tables"
       next
@@ -1691,6 +1707,7 @@ install_or_repair() {
   client_id="$(get_or_create_client_id)"
   store_credential
   install_playwright_mcp
+  install_camofox_mcp
   merge_config "${client_id}"
   simi_step skills
   echo "[7/7] Cai full skill 9Router..."
