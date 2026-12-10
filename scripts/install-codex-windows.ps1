@@ -228,11 +228,14 @@ function Install-CamofoxMcp {
   try {
     $baseUrl = [Environment]::GetEnvironmentVariable("CAMOFOX_BASE_URL", "User")
     if (-not $baseUrl) { $baseUrl = $env:CAMOFOX_BASE_URL }
-    if (-not $baseUrl) { Write-Host "  Camofox: chưa đặt CAMOFOX_BASE_URL – bỏ qua (đặt biến rồi chạy Repair để thêm)."; return "" }
+    if (-not $baseUrl) { Write-Host "  Camofox: server chưa bật (thiếu CAMOFOX_ACCESS_KEY trên Gateway) – bỏ qua."; return "" }
     $accessKey = [Environment]::GetEnvironmentVariable("CAMOFOX_ACCESS_KEY", "User")
     if (-not $accessKey) { $accessKey = $env:CAMOFOX_ACCESS_KEY }
+    $apiKey = [Environment]::GetEnvironmentVariable("CAMOFOX_API_KEY", "User")
+    if (-not $apiKey) { $apiKey = $env:CAMOFOX_API_KEY }
     $envTable = 'env = { CAMOFOX_BASE_URL = "' + (Escape-TomlString $baseUrl) + '"'
     if ($accessKey) { $envTable += ', CAMOFOX_ACCESS_KEY = "' + (Escape-TomlString $accessKey) + '"' }
+    if ($apiKey) { $envTable += ', CAMOFOX_API_KEY = "' + (Escape-TomlString $apiKey) + '"' }
     $envTable += ' }'
     Write-Host "  Camofox MCP: sẵn sàng ($baseUrl)"
     return @"
@@ -1511,6 +1514,18 @@ try {
   $routingMode = [string](Get-ObjectPropertyValue -Object $remoteConfig.routing -Name "mode")
 } catch {
   throw "Gateway chưa cung cấp cấu hình Codex hợp lệ. Admin cần kiểm tra CODEX_COMBO_PREMIUM/CODEX_COMBO_FREE/CODEX_COMBO_TEST hoặc aiPolicy của team. Chi tiết: $($_.Exception.Message)"
+}
+
+# Camofox qua Gateway: base URL cong khai = origin cua GatewayBaseUrl + /camofox;
+# key adapter gui kem la API key team (Gateway tu doi sang key Camofox that khi chuyen tiep).
+$camofoxConfig = Get-ObjectPropertyValue -Object $remoteConfig -Name "camofox"
+if ($camofoxConfig) {
+  if (-not $env:CAMOFOX_BASE_URL) {
+    $gatewayOrigin = ([System.Uri]$GatewayBaseUrl).GetLeftPart([System.UriPartial]::Authority)
+    $env:CAMOFOX_BASE_URL = "$gatewayOrigin/camofox"
+  }
+  if (-not $env:CAMOFOX_ACCESS_KEY) { $env:CAMOFOX_ACCESS_KEY = $TeamApiKey }
+  if (-not $env:CAMOFOX_API_KEY) { $env:CAMOFOX_API_KEY = $TeamApiKey }
 }
 
 $memberSelection = (Get-ObjectPropertyValue -Object $remoteConfig.routing -Name "modelSelection") -eq "combo_members"

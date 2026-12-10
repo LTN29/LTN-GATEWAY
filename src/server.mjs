@@ -250,6 +250,11 @@ function isCapabilityGetPath(pathname) {
     /^\/v1\/videos\/[^/]+$/.test(pathname);
 }
 
+// Camofox qua Gateway: moi duong dan duoi /camofox/* duoc proxy toi container Camofox noi bo.
+function isCamofoxPath(pathname) {
+  return pathname === "/camofox" || pathname.startsWith("/camofox/");
+}
+
 function browserClientId(req) {
   const value = String(req.headers["x-ltn-client-id"] || "").trim();
   if (!/^[A-Za-z0-9._:-]{8,100}$/.test(value)) {
@@ -307,6 +312,57 @@ function parseBrowserPage(raw) {
     capturedAt: String(payload?.capturedAt || new Date().toISOString()).slice(0, 64),
     source: "chrome-extension"
   };
+}
+
+// Camofox qua Gateway: proxy /camofox/* -> container Camofox noi bo (127.0.0.1:9377).
+// Client xac thuc bang API key team (nhu moi route /v1 khac); Gateway tu gan key Camofox that
+// khi chuyen tiep, nen key that chi nam tren server. Stream ca 2 chieu: anh chup man hinh co the
+// nang (JSON base64), upload file co the lon – khong dem body vao RAM.
+async function handleCamofoxProxy(req, res, principal, id) {
+  if (!config.camofoxEnabled) {
+    sendJson(res, 503, openAiError("Camofox chưa được cấu hình trên Gateway (thiếu CAMOFOX_ACCESS_KEY).", "gateway_error"));
+    return;
+  }
+  const parsed = new URL(req.url || "/", "http://gateway.local");
+  const upstreamPath = parsed.pathname.slice("/camofox".length) || "/";
+  const upstreamUrl = config.camofoxBaseUrl + upstreamPath + parsed.search;
+  const headers = {};
+  for (const [name, value] of Object.entries(req.headers)) {
+    const lower = name.toLowerCase();
+    if (["host", "connection", "content-length", "authorization", "x-api-key", "x-access-key", "x-admin-key"].includes(lower)) continue;
+    headers[name] = Array.isArray(value) ? value.join(", ") : value;
+  }
+  headers.authorization = `Bearer ${config.camofoxAccessKey}`;
+  headers["x-request-id"] = id;
+  const hasBody = req.method !== "GET" && req.method !== "HEAD" &&
+    (Number(req.headers["content-length"] || 0) > 0 || /chunked/i.test(String(req.headers["transfer-encoding"] || "")));
+  const signal = AbortSignal.any([clientAbortSignal(req, res), AbortSignal.timeout(120000)]);
+  let upstream;
+  try {
+    upstream = await fetch(upstreamUrl, {
+      method: req.method,
+      headers,
+      body: hasBody ? req : undefined,
+      duplex: hasBody ? "half" : undefined,
+      signal
+    });
+  } catch (error) {
+    if (req.aborted || res.destroyed) { try { res.destroy(); } catch { /* bo qua */ } return; }
+    jsonLog("camofox_proxy_failed", { requestId: id, method: req.method, path: upstreamPath, error: error?.message || String(error) });
+    if (res.headersSent) { try { res.destroy(); } catch { /* bo qua */ } return; }
+    if (error?.name === "AbortError") sendJson(res, 504, openAiError("Server Camofox phản hồi quá chậm (quá 120 giây).", "gateway_error"));
+    else sendJson(res, 502, openAiError("Không kết nối được tới server Camofox trên Gateway.", "gateway_error"));
+    return;
+  }
+  try {
+    copyHeaders(upstream, res);
+    res.statusCode = upstream.status;
+    await pipeAndCapture(upstream, res);
+  } catch (error) {
+    jsonLog("camofox_proxy_failed", { requestId: id, method: req.method, path: upstreamPath, error: error?.message || String(error) });
+    if (!res.headersSent) sendJson(res, 502, openAiError("Lỗi khi nhận phản hồi từ server Camofox.", "gateway_error"));
+    else { try { res.destroy(); } catch { /* bo qua */ } }
+  }
 }
 
 async function handleBrowserPage(req, res, principal, id) {
@@ -667,10 +723,13 @@ function assertInstallerComboId(value, name) {
 }
 
 async function installerConfigForPrincipal(rawKey, principal, id) {
+  // Camofox (dong 6): "1" neu server da bat proxy Camofox, rong neu chua. Dong 7 giu cho (khong dung).
+  // Base URL cong khai bo cai tu tinh tu origin cua Gateway; key that khong bao gio gui cho client.
+  const camofoxFlag = config.camofoxEnabled ? "1" : "";
   const codexConfig = codexConfigForPrincipal(principal);
   if (memberSelectionEnabled(principal)) {
     const catalog = await comboModelList(principal, rawKey, id);
-    return ["LTN_CODEX_INSTALLER_V2", "combo_members", preferredDefaultModel(catalog.data), "", "", ""].join("\n");
+    return ["LTN_CODEX_INSTALLER_V2", "combo_members", preferredDefaultModel(catalog.data), "", "", camofoxFlag, ""].join("\n");
   }
   const mode = codexConfig.routing?.mode || "";
   const premium = codexConfig.combos?.premium || "";
@@ -714,7 +773,7 @@ async function installerConfigForPrincipal(rawKey, principal, id) {
     }
   }
 
-  return ["LTN_CODEX_INSTALLER_V2", mode, premium, free, test, ""].join("\n");
+  return ["LTN_CODEX_INSTALLER_V2", mode, premium, free, test, camofoxFlag, ""].join("\n");
 }
 
 async function serveInstallerFile(res, path, contentType = "text/plain; charset=utf-8") {
@@ -1365,7 +1424,8 @@ export function createGatewayServer() {
     (req.method === "POST" && pathname === "/v1/simi/update-report") ||
     ((req.method === "GET" || req.method === "POST") && isLobbyPath(pathname)) ||
     ((req.method === "GET" || req.method === "POST") && isMobileApiPath(pathname)) ||
-    (req.method === "POST" && capabilityPostPaths.has(pathname));
+    (req.method === "POST" && capabilityPostPaths.has(pathname)) ||
+    ((req.method === "GET" || req.method === "POST" || req.method === "PUT" || req.method === "PATCH" || req.method === "DELETE") && isCamofoxPath(pathname));
 
   if (!supported) {
     sendJson(res, 404, openAiError("Không tìm thấy route", "not_found_error"));
@@ -1480,6 +1540,11 @@ export function createGatewayServer() {
         "x-content-type-options": "nosniff"
       });
       res.end(body);
+      return;
+    }
+
+    if (isCamofoxPath(pathname)) {
+      await handleCamofoxProxy(req, res, principal, id);
       return;
     }
 

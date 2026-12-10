@@ -207,6 +207,16 @@ export const config = {
     clientSecret: process.env.MS_CLIENT_SECRET || "",
     driveId: process.env.ONEDRIVE_DRIVE_ID || "",
     folder: process.env.ONEDRIVE_FOLDER || "LTN-AI-Memory"
+  },
+  // Camofox qua Gateway: trinh duyet chay trong container Camofox tren cung may chu Gateway (Docker, cong 9377).
+  // Gateway lam proxy /camofox/* -> container (chi noi bo); client chi goi Gateway bang API key team,
+  // Gateway tu gan key Camofox that khi chuyen tiep – key that chi nam tren server, khong phat cho may khac.
+  // CAMOFOX_BASE_URL: dia chi noi bo toi container (mac dinh http://127.0.0.1:9377).
+  // CAMOFOX_ACCESS_KEY: key that (dat khi docker run). Chi bat proxy khi co key nay.
+  camofoxBaseUrl: String(process.env.CAMOFOX_BASE_URL || "http://127.0.0.1:9377").replace(/\/+$/, ""),
+  camofoxAccessKey: process.env.CAMOFOX_ACCESS_KEY || "",
+  get camofoxEnabled() {
+    return Boolean(process.env.CAMOFOX_ACCESS_KEY);
   }
 };
 

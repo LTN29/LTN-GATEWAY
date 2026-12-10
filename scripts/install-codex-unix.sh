@@ -410,7 +410,7 @@ ensure_codex_cli_healthy() {
 }
 
 fetch_and_validate_gateway() {
-  local config_file protocol_version routing_mode premium_combo free_combo test_combo
+  local config_file protocol_version routing_mode premium_combo free_combo test_combo camofox_enabled
   config_file="$(mktemp "${TMPDIR:-/tmp}/ltn-codex-config.XXXXXX")"
   REMOTE_CONFIG_FILE="${config_file}"
   echo "Đang xác minh Combo SIMI AI qua Gateway..."
@@ -424,6 +424,11 @@ fetch_and_validate_gateway() {
   test_combo="$(sed -n '5p' "${config_file}" | tr -d '\r')"
   [ "${protocol_version}" = "LTN_CODEX_INSTALLER_V2" ] ||
     die_code 30 "Phản hồi cấu hình installer từ Gateway không hợp lệ."
+  # Camofox qua Gateway: dong 6 = "1" neu server da bat proxy Camofox; base URL cong khai = origin cua GATEWAY_BASE_URL + /camofox.
+  camofox_enabled="$(sed -n '6p' "${config_file}" | tr -d '\r')"
+  if [ "${camofox_enabled}" = "1" ] && [ -z "${CAMOFOX_BASE_URL:-}" ]; then
+    CAMOFOX_BASE_URL="$(printf '%s' "${GATEWAY_BASE_URL%/}" | sed -E 's#^(https?://[^/]+).*#\1#')/camofox"
+  fi
 
   case "${routing_mode}" in
     combo_members)
@@ -627,10 +632,14 @@ CAMOFOX_TOML=""
 install_camofox_mcp() {
   CAMOFOX_TOML=""
   if [ "${SIMI_NO_CAMOFOX:-}" = "1" ]; then echo "  Camofox: bo qua (SIMI_NO_CAMOFOX=1)"; return 0; fi
-  if [ -z "${CAMOFOX_BASE_URL:-}" ]; then echo "  Camofox: chua dat CAMOFOX_BASE_URL - bo qua (dat bien roi chay Repair de them)"; return 0; fi
+  # Camofox qua Gateway: key adapter gui kem la API key team (Gateway tu doi sang key Camofox that khi chuyen tiep).
+  if [ -z "${CAMOFOX_BASE_URL:-}" ]; then echo "  Camofox: server chua bat (thieu CAMOFOX_ACCESS_KEY tren Gateway) - bo qua"; return 0; fi
+  local access_key="${CAMOFOX_ACCESS_KEY:-${TEAM_API_KEY:-}}"
+  local api_key="${CAMOFOX_API_KEY:-${TEAM_API_KEY:-}}"
   local env_part
   env_part="CAMOFOX_BASE_URL = \"$(escape_toml "${CAMOFOX_BASE_URL}")\""
-  if [ -n "${CAMOFOX_ACCESS_KEY:-}" ]; then env_part="${env_part}, CAMOFOX_ACCESS_KEY = \"$(escape_toml "${CAMOFOX_ACCESS_KEY}")\""; fi
+  if [ -n "${access_key}" ]; then env_part="${env_part}, CAMOFOX_ACCESS_KEY = \"$(escape_toml "${access_key}")\""; fi
+  if [ -n "${api_key}" ]; then env_part="${env_part}, CAMOFOX_API_KEY = \"$(escape_toml "${api_key}")\""; fi
   CAMOFOX_TOML=$'\n\n[mcp_servers.camofox]\ncommand = "npx"\nargs = ["-y", "@askjo/camofox-browser-mcp"]\nenv = { '"${env_part}"$' }\nstartup_timeout_sec = 120\ntool_timeout_sec = 120'
   echo "  Camofox MCP: san sang (${CAMOFOX_BASE_URL})"
 }

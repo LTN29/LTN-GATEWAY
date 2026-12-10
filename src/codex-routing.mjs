@@ -158,7 +158,10 @@ export function codexConfigForTeam(team) {
   return {
     team: team.code,
     routing,
-    combos
+    combos,
+    // Camofox qua Gateway: chi bao "bat" hay khong; base URL cong khai bo cai tu tinh tu origin cua Gateway,
+    // key that khong bao gio gui cho client.
+    ...(config.camofoxEnabled ? { camofox: { enabled: true } } : {})
   };
 }
 
