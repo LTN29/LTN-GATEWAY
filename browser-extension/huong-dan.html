@@ -115,6 +115,7 @@
         </div>
         <p style="margin-top:12px">Cửa sổ chọn thư mục mở ra. Chép đường dẫn dưới, dán vào ô địa chỉ phía trên của cửa sổ, bấm <kbd>Enter</kbd>, rồi bấm <b>Select Folder</b>.</p>
         <div class="copy"><code class="v" id="dir">%USERPROFILE%\.codex\browser-extension</code><button class="cp" data-copy-from="dir">Chép</button></div>
+        <p><b>Ubuntu:</b> cửa sổ chọn thư mục không có ô địa chỉ sẵn – bấm <kbd>Ctrl</kbd> + <kbd>L</kbd> để hiện ô, gõ <code>~/.codex/browser-extension</code> rồi <kbd>Enter</kbd>. Thư mục <code>.codex</code> bị ẩn: muốn bấm chuột đi từng thư mục thì bấm <kbd>Ctrl</kbd> + <kbd>H</kbd>.<br><b>Mac:</b> bấm <kbd>⌘</kbd> + <kbd>Shift</kbd> + <kbd>G</kbd>, gõ <code>~/.codex/browser-extension</code>.</p>
         <p>Chọn đúng thư mục <b>browser-extension</b> (bên trong có file <code>manifest.json</code>), không chọn thư mục bên ngoài nó.</p>
       </div>
     </li>
@@ -151,6 +152,7 @@
 <script>
   // mở từ chính thư mục trên máy (file://) thì hiện đúng đường dẫn thật của máy này
   try {
+    if (location.protocol !== 'file:' && !/Windows/i.test(navigator.userAgent)) document.getElementById('dir').textContent = '~/.codex/browser-extension';
     if (location.protocol === 'file:') {
       const p = decodeURIComponent(location.pathname).replace(/^\/([A-Za-z]:)/, '$1').replace(/\/[^/]*$/, '');
       document.getElementById('dir').textContent = /^[A-Za-z]:/.test(p) ? p.replace(/\//g, '\\') : p;

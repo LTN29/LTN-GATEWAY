@@ -76,7 +76,7 @@
       { text: 'SIMI cho Chrome là trợ lý nằm ở khung bên phải Chrome: biết bạn đang xem trang nào, tìm sản phẩm, so sánh giá, điền form, tóm tắt trang theo lệnh. Cài một lần, khoảng 2 phút.' },
       { text: 'Trước tiên bấm 🔌 Kết nối → Cập nhật SIMI để tải SIMI cho Chrome về máy và điền sẵn key. Đã làm rồi thì bấm Tiếp.', target: '#btnAccounts' },
       { text: 'Mở Chrome, dán chrome://extensions vào thanh địa chỉ rồi Enter. Ở góc trên bên phải trang, bật công tắc Developer mode.', action: { do: 'copy', value: 'chrome://extensions', label: 'Chép chrome://extensions' } },
-      { text: 'Bấm Load unpacked (Tải tiện ích đã giải nén). Chép đường dẫn bằng nút dưới, dán vào ô địa chỉ của cửa sổ chọn thư mục, Enter rồi bấm Select Folder.', action: { do: 'chromePath', label: 'Chép đường dẫn thư mục' } },
+      { text: 'Bấm Load unpacked (Tải tiện ích đã giải nén). Chép đường dẫn bằng nút dưới, dán vào ô địa chỉ của cửa sổ chọn thư mục, Enter rồi bấm Select Folder. Ubuntu: bấm Ctrl + L để hiện ô địa chỉ, gõ ~/.codex/browser-extension.', action: { do: 'chromePath', label: 'Chép đường dẫn thư mục' } },
       { text: 'Thấy thẻ SIMI cho Chrome là xong. Bấm biểu tượng mảnh ghép 🧩 trên Chrome để ghim SIMI, mở nhanh bằng Alt + S. Cần xem hình từng bước thì mở trang hướng dẫn.', action: { do: 'chromeGuide', label: 'Mở hướng dẫn có hình' } },
     ] },
     { id: 'update', icon: '⬆️', title: 'Cập nhật app', steps: [

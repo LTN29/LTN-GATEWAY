@@ -27,6 +27,7 @@
 .sanh3d .office3d-layer.far .plate3d.lobby .pl-name { font-size: 10px; }
 .sanh3d .plate3d.lobby.npc { border-color: #f5c518; background: #fffbea; animation: npcGlow 2.2s ease-in-out infinite; }
 .sanh3d .plate3d.lobby.npc .pl-title { color: #8a6400; }
+.sanh3d .plate3d.lobby.npc .pl-name { color: #3d2c00; }
 .sanh3d .plate3d .npc-q { position: absolute; left: 50%; top: -30px; transform: translateX(-50%); font-size: 16px; animation: npcBob 1.6s ease-in-out infinite; pointer-events: none; }
 .sanh3d .plate3d .npc-q svg { width: 22px; height: 22px; display: block; filter: drop-shadow(0 2px 3px rgba(0,0,0,.35)); }
 .sanh3d .bubble3d { position: absolute; left: 0; top: 0; max-width: 200px; width: max-content; opacity: 0; transition: opacity .2s;

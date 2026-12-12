@@ -187,3 +187,5 @@ textarea::placeholder { color: var(--meta); }
 .tobottom svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .tobottom:hover { background: var(--soft); }
 .tobottom[hidden] { display: none; }
+/* kéo ảnh vào khung: viền xanh báo thả được */
+body.dropping::after { content: "Thả ảnh vào đây để gửi kèm"; position: fixed; inset: 8px; z-index: 20; display: grid; place-items: center; border: 2px dashed var(--accent); border-radius: 16px; background: color-mix(in srgb, var(--bg) 86%, transparent); color: var(--text); font-size: 15px; font-weight: 600; pointer-events: none; }

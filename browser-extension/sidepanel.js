@@ -421,12 +421,55 @@
     const a = $('#atts'); a.replaceChildren(...S.atts.map((url, i) => { const w = el('div', 'att'); const im = el('img'); im.src = url; const x = el('button', null, '×'); x.title = 'Bỏ ảnh'; x.onclick = () => { S.atts.splice(i, 1); renderAtts(); }; w.append(im, x); return w; }));
     $('#plus').classList.toggle('on', S.atts.length > 0); ready();
   }
+  // ---------- đính kèm ảnh: dán (Ctrl+V), kéo thả, chọn từ máy – thu nhỏ còn cạnh dài 1600px cho nhẹ ----------
+  const MAX_ATTS = 4;
+  function shrink(file) {
+    return new Promise((res, rej) => {
+      const fr = new FileReader();
+      fr.onerror = () => rej(fr.error);
+      fr.onload = () => {
+        const img = new Image();
+        img.onerror = () => rej(new Error('ảnh hỏng'));
+        img.onload = () => {
+          const k = Math.min(1, 1600 / Math.max(img.width, img.height));
+          if (k === 1 && file.size < 1.5e6 && /jpe?g|png|webp/.test(file.type)) return res(fr.result);
+          const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+          const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+          res(c.toDataURL('image/jpeg', 0.85));
+        };
+        img.src = fr.result;
+      };
+      fr.readAsDataURL(file);
+    });
+  }
+  async function addFiles(files) {
+    const imgs = [...files].filter((f) => f && /^image\//.test(f.type));
+    if (!imgs.length) return false;
+    for (const f of imgs) {
+      if (S.atts.length >= MAX_ATTS) { status('bad', 'Mỗi tin gửi kèm tối đa ' + MAX_ATTS + ' ảnh'); break; }
+      try { S.atts.push(await shrink(f)); } catch (e) { status('bad', 'Không đọc được ảnh: ' + e.message); }
+    }
+    renderAtts(); input.focus();
+    return true;
+  }
+  input.addEventListener('paste', (e) => {
+    const files = [...(e.clipboardData && e.clipboardData.items || [])].filter((it) => it.kind === 'file').map((it) => it.getAsFile());
+    if (files.some((f) => f && /^image\//.test(f.type))) { e.preventDefault(); addFiles(files); }
+  });
+  let dragN = 0;
+  document.addEventListener('dragenter', (e) => { if ([...(e.dataTransfer && e.dataTransfer.types || [])].includes('Files')) { dragN++; document.body.classList.add('dropping'); } });
+  document.addEventListener('dragleave', () => { if (--dragN <= 0) { dragN = 0; document.body.classList.remove('dropping'); } });
+  document.addEventListener('dragover', (e) => { e.preventDefault(); });
+  document.addEventListener('drop', (e) => { e.preventDefault(); dragN = 0; document.body.classList.remove('dropping'); if (e.dataTransfer) addFiles(e.dataTransfer.files); });
+  $('#upload').addEventListener('click', () => { menu.classList.add('hidden'); $('#fileIn').click(); });
+  $('#fileIn').addEventListener('change', (e) => { addFiles(e.target.files); e.target.value = ''; });
+
   $('#shot').addEventListener('click', async () => {
     menu.classList.add('hidden');
     try {
       const t = S.viewTab; if (!t || !SimiTools.okUrl(t.url)) return;
       const url = await chrome.tabs.captureVisibleTab(t.windowId, { format: 'jpeg', quality: 70 });
-      if (S.atts.length < 3) S.atts.push(url); renderAtts(); input.focus();
+      if (S.atts.length < MAX_ATTS) S.atts.push(url); renderAtts(); input.focus();
     } catch (e) { status('bad', 'Không chụp được trang: ' + e.message); }
   });
 
