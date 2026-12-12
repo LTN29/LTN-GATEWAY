@@ -136,7 +136,18 @@
     return out.join('');
   }
   const box = () => $('#msgs');
-  const toEnd = () => { const b = box(); b.scrollTop = b.scrollHeight; };
+  // tự cuộn theo câu trả lời chỉ khi người dùng đang ở cuối; cuộn lên đọc tin cũ thì không bị kéo xuống, hiện nút ↓
+  let stick = true;
+  const toEnd = (force) => { const b = box(); if (force === true) stick = true; if (stick) b.scrollTop = b.scrollHeight; syncBottomBtn(); };
+  function syncBottomBtn() {
+    const b = box(); const btn = document.getElementById('toBottom'); if (!b || !btn) return;
+    const away = b.scrollHeight - b.scrollTop - b.clientHeight > 120;
+    btn.hidden = !away;
+    if (away) btn.style.top = (b.getBoundingClientRect().bottom - 46) + 'px';
+  }
+  document.getElementById('msgs').addEventListener('scroll', () => { const b = box(); stick = b.scrollHeight - b.scrollTop - b.clientHeight < 60; syncBottomBtn(); }, { passive: true });
+  document.getElementById('toBottom').addEventListener('click', () => { const b = box(); stick = true; b.scrollTo({ top: b.scrollHeight, behavior: 'smooth' }); });
+  addEventListener('resize', syncBottomBtn);
   const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
 
   function hello() {
@@ -225,10 +236,17 @@
     ].join('\n');
   }
 
+  // tham số công cụ gửi lại cho model phải là JSON object: "" / hỏng / mảng → "{}" (Claude báo 400 "Input should be an object")
+  function objArgs(a) {
+    try { const v = JSON.parse(a || '{}'); return v && typeof v === 'object' && !Array.isArray(v) ? JSON.stringify(v) : '{}'; } catch { return '{}'; }
+  }
+  const fixCalls = (m) => (m.role === 'assistant' && Array.isArray(m.tool_calls)
+    ? { ...m, tool_calls: m.tool_calls.map((t) => ({ ...t, function: { ...t.function, arguments: objArgs(t.function && t.function.arguments) } })) } : m);
+
   // lịch sử gửi đi: bỏ ảnh cũ, rút gọn kết quả công cụ của các lượt trước (đỡ tốn token, vẫn nhớ đã làm gì)
   function history() {
     const lastUser = S.msgs.map((m) => m.role).lastIndexOf('user');
-    return S.msgs.map((m, i) => {
+    return S.msgs.map(fixCalls).map((m, i) => {
       if (i >= lastUser) return m;
       if (m.role === 'tool' && typeof m.content === 'string' && m.content.length > 600) return { ...m, content: m.content.slice(0, 600) + '…(đã rút gọn)' };
       if (Array.isArray(m.content)) return { ...m, content: m.content.filter((p) => p.type === 'text').map((p) => p.text).join('\n') + ' [ảnh đã gửi trước đó]' };
@@ -237,7 +255,7 @@
   }
 
   // ---------- gọi model (stream) ----------
-  async function chat(view, tools) {
+  async function chat(view, tools, prefix = '') {
     S.abort = new AbortController();
     const r = await api('/chat/completions', {
       method: 'POST', signal: S.abort.signal, headers: { 'content-type': 'application/json' },
@@ -245,12 +263,15 @@
     });
     if (!r.ok) {
       let msg = ''; try { const j = await r.json(); msg = (j.error && j.error.message) || JSON.stringify(j).slice(0, 300); } catch { msg = await r.text().catch(() => ''); }
-      throw new Error(r.status === 401 ? 'Key SIMI không hợp lệ – mở Cài đặt để kiểm tra' : 'SIMI Gateway lỗi ' + r.status + (msg ? ': ' + msg.slice(0, 300) : ''));
+      const inner = (msg.match(/"message"\s*:\s*"((?:[^"\\]|\\.)*)"/) || [])[1] || msg;
+      throw new Error(r.status === 401 ? 'Key SIMI không hợp lệ – mở Cài đặt để kiểm tra'
+        : r.status === 429 ? 'SIMI đang quá tải hoặc hết lượt – thử lại sau ít phút hoặc đổi model.'
+          : 'SIMI Gateway báo lỗi ' + r.status + (inner ? ': ' + inner.replace(/\\"/g, '"').slice(0, 200) : '') + '. Thử gửi lại, hoặc bấm Đoạn chat mới nếu vẫn lỗi.');
     }
     let content = ''; const calls = [];
     const apply = (choice) => {
       const d = choice.delta || choice.message || {};
-      if (d.content) { content += d.content; view.text(content); }
+      if (d.content) { content += d.content; view.text(prefix ? prefix + '\n\n' + content : content); }
       for (const tc of d.tool_calls || []) {
         const k = tc.index ?? calls.length; const c = calls[k] || (calls[k] = { id: '', type: 'function', function: { name: '', arguments: '' } });
         if (tc.id) c.id = tc.id; if (tc.function && tc.function.name) c.function.name += tc.function.name; if (tc.function && tc.function.arguments) c.function.arguments += tc.function.arguments;
@@ -270,7 +291,7 @@
         }
       }
     }
-    return { content, calls: calls.filter(Boolean).map((c, i) => ({ ...c, id: c.id || 'call_' + Date.now() + '_' + i })) };
+    return { content, calls: calls.filter(Boolean).map((c, i) => ({ ...c, id: c.id || 'call_' + Date.now() + '_' + i, function: { ...c.function, arguments: objArgs(c.function.arguments) } })) };
   }
 
   // ---------- gửi + vòng làm việc ----------
@@ -299,7 +320,7 @@
     S.msgs.push({ role: 'user', content: imgs.length ? [{ type: 'text', text: body }, ...imgs.map((url) => ({ type: 'image_url', image_url: { url } }))] : body });
     const uv = { role: 'user', text, skill, imgs };
     if (!S.view.length) box().replaceChildren();
-    S.view.push(uv); box().append(renderUser(uv));
+    S.view.push(uv); box().append(renderUser(uv)); toEnd(true);
     const bv = { role: 'bot', steps: [], md: '', err: '', sugg: [] }; S.view.push(bv);
     const view = botView(bv); box().append(view.node); toEnd();
     await work(view);
@@ -312,13 +333,15 @@
       setTab: (id) => { S.ctlTab = id; S.allowed.add(id); refreshTab(); },
       loadSkill, suggest: (o) => view.suggest(o),
     };
+    let said = '';
     try {
       for (let step = 0; step < MAX_STEPS; step++) {
         const control = canControl(S.ctlTab);
         const tools = control ? SimiTools.DEFS : SimiTools.DEFS.filter((d) => ['page_snapshot', 'page_read', 'find_text', 'screenshot', 'list_tabs', 'load_skill', 'suggest_replies'].includes(d.function.name));
         view.typing(true);
-        const res = await chat(view, tools);
+        const res = await chat(view, tools, said);
         view.typing(false);
+        if (res.content && res.content.trim()) said = said ? said + '\n\n' + res.content.trim() : res.content.trim();
         const msg = { role: 'assistant', content: res.content || null };
         if (res.calls.length) msg.tool_calls = res.calls;
         S.msgs.push(msg);
@@ -336,6 +359,7 @@
           S.msgs.push({ role: 'tool', tool_call_id: c.id, content: String(text).slice(0, 24000) });
           if (out && out.image) S.msgs.push({ role: 'user', content: [{ type: 'text', text: '(Ảnh chụp từ công cụ screenshot)' }, { type: 'image_url', image_url: { url: out.image } }] });
         }
+        if (res.calls.every((c) => c.function.name === 'suggest_replies')) break; // trả lời xong, chỉ kèm gợi ý
         if (step === MAX_STEPS - 1) view.error('SIMI đã làm ' + MAX_STEPS + ' bước cho lệnh này. Nhắn "tiếp tục" nếu muốn làm tiếp.');
       }
     } catch (e) {

@@ -27,7 +27,8 @@
 .sanh3d .office3d-layer.far .plate3d.lobby .pl-name { font-size: 10px; }
 .sanh3d .plate3d.lobby.npc { border-color: #f5c518; background: #fffbea; animation: npcGlow 2.2s ease-in-out infinite; }
 .sanh3d .plate3d.lobby.npc .pl-title { color: #8a6400; }
-.sanh3d .plate3d .npc-q { position: absolute; left: 50%; top: -24px; transform: translateX(-50%); font-size: 16px; animation: npcBob 1.6s ease-in-out infinite; pointer-events: none; }
+.sanh3d .plate3d .npc-q { position: absolute; left: 50%; top: -30px; transform: translateX(-50%); font-size: 16px; animation: npcBob 1.6s ease-in-out infinite; pointer-events: none; }
+.sanh3d .plate3d .npc-q svg { width: 22px; height: 22px; display: block; filter: drop-shadow(0 2px 3px rgba(0,0,0,.35)); }
 .sanh3d .bubble3d { position: absolute; left: 0; top: 0; max-width: 200px; width: max-content; opacity: 0; transition: opacity .2s;
   background: rgba(250,253,255,.97); color: #3f5579; border: 2px solid #9db6db; border-radius: 14px; padding: 5px 10px; font-size: 12px; line-height: 1.35; overflow-wrap: anywhere; will-change: transform; font-weight: 600; box-shadow: 0 3px 0 rgba(20,44,90,.16); }
 .sanh3d .bubble3d.show { opacity: 1; }
