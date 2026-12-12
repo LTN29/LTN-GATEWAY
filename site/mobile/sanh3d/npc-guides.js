@@ -72,6 +72,13 @@
       { view: 'lobby', text: 'Luật 8 bi: lần đầu vào bi hợp lệ thì nhận nhóm (trơn 1–7 hoặc sọc 9–15). Vào hết nhóm mình rồi mới đánh bi 8. Bi trắng rơi lỗ thì đối thủ được đặt bi trắng.' },
       { view: 'lobby', text: 'Mỗi lượt có 90 giây. Bấm – để thu nhỏ bàn (ván vẫn tiếp tục), bấm nút "Bida với…" ở góc Sảnh để mở lại.' },
     ] },
+    { id: 'chrome', icon: '🧩', title: 'Cài SIMI cho Chrome', steps: [
+      { text: 'SIMI cho Chrome là trợ lý nằm ở khung bên phải Chrome: biết bạn đang xem trang nào, tìm sản phẩm, so sánh giá, điền form, tóm tắt trang theo lệnh. Cài một lần, khoảng 2 phút.' },
+      { text: 'Trước tiên bấm 🔌 Kết nối → Cập nhật SIMI để tải SIMI cho Chrome về máy và điền sẵn key. Đã làm rồi thì bấm Tiếp.', target: '#btnAccounts' },
+      { text: 'Mở Chrome, dán chrome://extensions vào thanh địa chỉ rồi Enter. Ở góc trên bên phải trang, bật công tắc Developer mode.', action: { do: 'copy', value: 'chrome://extensions', label: 'Chép chrome://extensions' } },
+      { text: 'Bấm Load unpacked (Tải tiện ích đã giải nén). Chép đường dẫn bằng nút dưới, dán vào ô địa chỉ của cửa sổ chọn thư mục, Enter rồi bấm Select Folder.', action: { do: 'chromePath', label: 'Chép đường dẫn thư mục' } },
+      { text: 'Thấy thẻ SIMI cho Chrome là xong. Bấm biểu tượng mảnh ghép 🧩 trên Chrome để ghim SIMI, mở nhanh bằng Alt + S. Cần xem hình từng bước thì mở trang hướng dẫn.', action: { do: 'chromeGuide', label: 'Mở hướng dẫn có hình' } },
+    ] },
     { id: 'update', icon: '⬆️', title: 'Cập nhật app', steps: [
       { text: 'Có bản mới, app tự tải sẵn rồi hiện thẻ "Văn Phòng AI x.y.z đã sẵn sàng" ở góc dưới bên phải.' },
       { text: 'Bấm Cập nhật ngay: app tự đóng, cài bản mới rồi mở lại sau khoảng nửa phút. Đoạn chat và cài đặt giữ nguyên.' },

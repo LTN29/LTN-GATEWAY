@@ -174,6 +174,36 @@ const managedSkillPaths = new Map(managedSkillNames.map((name) => [
   fileURLToPath(new URL(`../vendor/9router-skills/${name}/SKILL.md`, import.meta.url))
 ]));
 
+// SIMI cho Chrome (thư mục browser-extension): file bộ cài tải về và bộ tự cập nhật giữ mới trên máy nhân viên.
+// simi-config.js / bridge-config.js do bộ cài ghi riêng cho từng máy (key, token) nên không nằm trong danh sách.
+export const browserExtensionFiles = [
+  "manifest.json", "service-worker.js", "sidepanel.html", "sidepanel.css", "sidepanel.js", "tools.js", "page.js",
+  "options.html", "options.js", "welcome.html", "huong-dan.html", "icon16.png", "icon32.png", "icon48.png", "icon128.png"
+];
+// tên tiếng Việt của skill cho nút "/" trong SIMI cho Chrome
+const managedSkillLabels = {
+  simi: "SIMI", "simi-tro-chuyen": "Trò chuyện", "simi-tao-anh": "Tạo ảnh", "simi-tao-video": "Tạo video", "simi-chep-loi": "Chép lời ghi âm",
+  "simi-doc-van-ban": "Đọc văn bản thành giọng", "simi-vector": "Tìm theo ý nghĩa", "simi-tim-kiem-web": "Tìm trên web", "simi-doc-trang-web": "Đọc trang web",
+  "simi-trinh-duyet": "Dùng trình duyệt", "simi-doc-pdf": "Đọc PDF", "simi-tai-lieu": "Soạn tài liệu", "simi-cai-dat": "Cài đặt SIMI",
+  "muse-tao-anh": "Tạo ảnh Muse", updatesimi: "Cập nhật SIMI"
+};
+export async function managedSkillIndex() {
+  const list = [];
+  for (const name of managedSkillNames) {
+    let description = "";
+    try {
+      const text = await readFile(managedSkillPaths.get(`/install/skills/${name}/SKILL.md`), "utf8");
+      const front = text.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+      const line = front && front[1].match(/^description:\s*(.+)$/m);
+      description = line ? line[1].trim().replace(/^["']|["']$/g, "").slice(0, 160) : "";
+    } catch {
+      continue; // skill chưa có trên máy chủ
+    }
+    list.push({ name, label: managedSkillLabels[name] || name, description });
+  }
+  return list;
+}
+
 // Files that installed clients refresh automatically (see scripts/auto-update.mjs).
 // "target" is relative to the client's CODEX_HOME.
 const browserRootTools = new Set(["browser-page.mjs", "browser-cdp.mjs", "chrome-debug.mjs", "browser-mcp.mjs"]);
@@ -186,6 +216,9 @@ function autoUpdateEntries() {
   entries.push({ url: "/install/tools/auto-update.mjs", path: autoUpdateScriptPath, target: "auto-update.mjs" });
   for (const [url, path] of managedSkillPaths) {
     entries.push({ url, path, target: url.slice("/install/".length) });
+  }
+  for (const name of browserExtensionFiles) {
+    entries.push({ url: `/install/browser-extension/${name}`, path: resolve(browserExtensionRoot, name), target: `browser-extension/${name}` });
   }
   return entries;
 }
@@ -1317,12 +1350,26 @@ export function createGatewayServer() {
     return;
   }
 
+  if (req.method === "GET" && (pathname === "/chrome" || pathname === "/chrome/")) {
+    // link ngắn gửi nhân viên: trang hướng dẫn cài SIMI cho Chrome (có hình minh hoạ)
+    res.writeHead(302, { location: "/install/browser-extension/huong-dan.html", "cache-control": "no-store" });
+    res.end();
+    return;
+  }
+
   if (
     req.method === "GET" &&
     pathname.startsWith("/install/browser-extension/") &&
     !hasQuery
   ) {
     const assetName = pathname.slice("/install/browser-extension/".length);
+    if (assetName === "files.txt") {
+      // danh sách file để bộ cài tải đủ (thêm file mới vào extension không phải sửa bộ cài)
+      const body = Buffer.from(browserExtensionFiles.join("\n") + "\n", "utf8");
+      res.writeHead(200, { "content-type": "text/plain; charset=utf-8", "content-length": body.length, "cache-control": "no-store" });
+      res.end(body);
+      return;
+    }
     if (!/^[A-Za-z0-9._-]+$/.test(assetName)) {
       sendJson(res, 404, openAiError("Không tìm thấy browser extension asset", "not_found_error"));
       return;
@@ -1340,7 +1387,11 @@ export function createGatewayServer() {
         ? "application/json; charset=utf-8"
         : assetName.endsWith(".html")
           ? "text/html; charset=utf-8"
-          : "text/javascript; charset=utf-8";
+          : assetName.endsWith(".css")
+            ? "text/css; charset=utf-8"
+            : assetName.endsWith(".png")
+              ? "image/png"
+              : "text/javascript; charset=utf-8";
       await serveInstallerFile(res, assetPath, contentType);
     } catch (error) {
       jsonLog("browser_extension_download_failed", {
@@ -1349,6 +1400,14 @@ export function createGatewayServer() {
       });
       sendJson(res, 404, openAiError("Không tìm thấy browser extension asset", "not_found_error"));
     }
+    return;
+  }
+
+  if (req.method === "GET" && !hasQuery && pathname === "/install/skills/index.json") {
+    // danh sách skill cho nút "/" của SIMI cho Chrome (công khai như chính các SKILL.md)
+    const body = Buffer.from(JSON.stringify(await managedSkillIndex()), "utf8");
+    res.writeHead(200, { "content-type": "application/json; charset=utf-8", "content-length": body.length, "cache-control": "public, max-age=300" });
+    res.end(body);
     return;
   }
 

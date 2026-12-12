@@ -35,7 +35,7 @@ function allowedGateway(url) {
 // Only these locations under CODEX_HOME may be written.
 export function safeTarget(home, target) {
   if (typeof target !== "string" || !target || target.includes("\0")) return null;
-  if (!/^(?:[\w.-]+\.(?:mjs|py)|tools\/[\w.-]+\.(?:mjs|py)|skills\/[\w-]+\/SKILL\.md)$/.test(target)) return null;
+  if (!/^(?:[\w.-]+\.(?:mjs|py)|tools\/[\w.-]+\.(?:mjs|py)|skills\/[\w-]+\/SKILL\.md|browser-extension\/[\w.-]+\.(?:js|json|html|css|png))$/.test(target)) return null;
   const full = resolve(home, ...target.split("/"));
   return full.startsWith(home + sep) ? full : null;
 }
@@ -101,6 +101,8 @@ async function applyFiles(manifest, status) {
     }
     // Never install skills the user removed or never had; core tools are always kept current.
     if (file.target.startsWith("skills/") && !existsSync(dirname(path))) continue;
+    // SIMI cho Chrome: chỉ cập nhật máy đã có thư mục extension (extension tự nạp lại khi thấy bản mới)
+    if (file.target.startsWith("browser-extension/") && !existsSync(dirname(path))) continue;
     if (localHash(path) === file.sha256) continue;
     pending.push({ file, path, temporary: `${path}.${process.pid}.update` });
   }
@@ -376,7 +378,8 @@ function runFullUpdate(previous) {
 
 // Decide what the user must do for the new files to take effect.
 export function notificationFor(status) {
-  const updated = Array.isArray(status?.updated) ? status.updated : [];
+  // extension Chrome tự nạp lại bản mới – không cần báo người dùng làm gì
+  const updated = (Array.isArray(status?.updated) ? status.updated : []).filter((target) => !String(target).startsWith("browser-extension/"));
   const fullUpdated = status?.fullUpdate && status.fullUpdate.exitCode === 0 && !status.fullUpdate.skipped;
   if (!updated.length && !fullUpdated) return null;
   const needsRestart = fullUpdated || updated.some((target) => !target.startsWith("skills/"));

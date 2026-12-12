@@ -949,13 +949,17 @@ install_browser_bridge() {
   extension_root="${CODEX_HOME}/browser-extension"
   mkdir -p "${extension_root}"
   chmod 700 "${extension_root}"
-  for asset in manifest.json service-worker.js popup.html popup.js options.html options.js; do
+  # SIMI cho Chrome: danh sach file lay tu Gateway (files.txt); loi tai chi canh bao, khong dung bo cai
+  extension_files="$(curl --fail --silent --max-redirs 0 "${gateway_root}/install/browser-extension/files.txt" 2>/dev/null | tr -d '\r' | grep -E '^[A-Za-z0-9._-]+$' || true)"
+  [ -n "${extension_files}" ] || extension_files="manifest.json service-worker.js sidepanel.html sidepanel.css sidepanel.js tools.js page.js options.html options.js welcome.html icon16.png icon32.png icon48.png icon128.png"
+  for asset in ${extension_files}; do
     asset_path="${extension_root}/${asset}"
     asset_tmp="${asset_path}.$$.$(date +%s).tmp"
     if ! curl --fail --silent --show-error --max-redirs 0 \
       --output "${asset_tmp}" "${gateway_root}/install/browser-extension/${asset}"; then
       rm -f "${asset_tmp}"
-      die_code 32 "Khong the tai browser extension asset ${asset}."
+      echo "  SIMI cho Chrome: chua tai duoc ${asset}" >&2
+      continue
     fi
     chmod 600 "${asset_tmp}"
     mv "${asset_tmp}" "${asset_path}"
@@ -969,6 +973,14 @@ install_browser_bridge() {
   chmod 600 "${BRIDGE_TOKEN_PATH}"
   printf 'self.SIMI_BRIDGE_TOKEN = %s;\n' "$(printf '%s' "${bridge_token}" | sed "s/'/\\\\'/g; s/.*/'&'/")" > "${extension_root}/bridge-config.js"
   chmod 600 "${extension_root}/bridge-config.js"
+  # SIMI cho Chrome: cau hinh rieng cua may (Gateway, key team, ma may) – khong nam trong bo tu cap nhat
+  if [ -f "${extension_root}/sidepanel.html" ] && [ -n "${TEAM_API_KEY:-}" ]; then
+    printf 'self.SIMI_CONFIG = { gateway: "%s", key: "%s", clientId: "%s" };\n' "$(escape_toml "${GATEWAY_BASE_URL}")" "$(escape_toml "${TEAM_API_KEY}")" "$(escape_toml "$(get_or_create_client_id 2>/dev/null || true)")" > "${extension_root}/simi-config.js"
+    chmod 600 "${extension_root}/simi-config.js"
+    echo "  SIMI cho Chrome: ${extension_root}"
+    echo "    Nap 1 lan (da nap thi bo qua): Chrome -> chrome://extensions -> bat Developer mode -> Load unpacked -> chon thu muc tren."
+    echo "    Huong dan co hinh: ${extension_root}/huong-dan.html"
+  fi
 
 cat > "${BIN_DIR}/ltn-browser-bridge" <<EOF
 #!/usr/bin/env bash

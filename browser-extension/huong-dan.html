@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cài SIMI cho Chrome</title>
+<link rel="icon" href="icon32.png">
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #ffffff; --ink: #1d1d1f; --sub: #5b6270; --line: #e3e6eb; --soft: #f1f3f6;
+    --accent: #0a6cff; --accent-soft: rgba(10,108,255,.08); --mark: #d61f26; --ok: #1a8f4c;
+    --chrome: #dfe3e8; --chrome-ink: #3c4043;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #16171a; --card: #1f2125; --ink: #eceef1; --sub: #a2a8b3; --line: #2f3238; --soft: #272a2f;
+      --accent: #5b9dff; --accent-soft: rgba(91,157,255,.12); --mark: #ff5a5f; --ok: #4cc27f;
+      --chrome: #2b2d31; --chrome-ink: #d6d9de; color-scheme: dark; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 40px 20px 64px; }
+  header { display: flex; gap: 16px; align-items: center; margin-bottom: 8px; }
+  header svg { width: 56px; height: 56px; flex: none; }
+  h1 { font-size: 26px; line-height: 1.25; margin: 0; }
+  .lead { color: var(--sub); margin: 4px 0 28px; }
+  .note { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; margin-bottom: 28px; color: var(--sub); }
+  .note b { color: var(--ink); }
+  ol.steps { list-style: none; padding: 0; margin: 0; display: grid; gap: 16px; counter-reset: s; }
+  ol.steps > li { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 20px; counter-increment: s; }
+  .sh { display: flex; gap: 12px; align-items: baseline; }
+  .sh::before { content: counter(s); flex: none; width: 28px; height: 28px; border-radius: 50%; background: var(--accent); color: #fff;
+    font-weight: 600; font-size: 14px; display: grid; place-items: center; transform: translateY(3px); }
+  h2 { font-size: 18px; line-height: 1.35; margin: 0; }
+  .body { margin: 8px 0 0 40px; }
+  .body p { margin: 0 0 10px; }
+  .copy { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 8px 0 12px; }
+  code.v { font: 14px/1.4 ui-monospace, Consolas, monospace; background: var(--soft); border: 1px solid var(--line); border-radius: 8px;
+    padding: 7px 10px; user-select: all; word-break: break-all; }
+  button.cp { font: inherit; font-size: 14px; border: 0; border-radius: 999px; padding: 7px 14px; background: var(--accent-soft); color: var(--accent); cursor: pointer; }
+  button.cp:hover { filter: brightness(.97); }
+  button.cp.done { color: var(--ok); }
+  /* minh hoạ: dựng lại các phần của Chrome bằng khung đơn giản */
+  .shot { margin: 12px 0 4px; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--soft); font-size: 13px; color: var(--chrome-ink); }
+  .bar { display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: var(--chrome); }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: currentColor; opacity: .25; }
+  .url { flex: 1; min-width: 0; background: var(--card); border-radius: 999px; padding: 4px 12px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pane { padding: 12px 14px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; background: var(--card); }
+  .pane .grow { flex: 1; }
+  .fake-btn { border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; color: var(--accent); }
+  .tgl { display: inline-flex; align-items: center; gap: 8px; }
+  .tgl i { width: 30px; height: 16px; border-radius: 999px; background: var(--accent); position: relative; }
+  .tgl i::after { content: ""; position: absolute; right: 2px; top: 2px; width: 12px; height: 12px; border-radius: 50%; background: #fff; }
+  .hl { outline: 2px solid var(--mark); outline-offset: 3px; border-radius: 999px; }
+  .tag { font-size: 12px; color: var(--mark); font-weight: 600; }
+  .ext { display: flex; gap: 10px; align-items: center; border: 1px solid var(--line); border-radius: 10px; padding: 10px; background: var(--card); max-width: 330px; }
+  .ext img { width: 28px; height: 28px; }
+  .ext small { display: block; color: var(--sub); }
+  .side { display: grid; grid-template-columns: 1fr 150px; min-height: 120px; }
+  .side .page { padding: 12px; display: grid; gap: 8px; align-content: start; }
+  .side .page i { height: 10px; border-radius: 4px; background: var(--line); }
+  .side .page i:nth-child(2) { width: 70%; } .side .page i:nth-child(3) { width: 85%; }
+  .side .sp { border-left: 1px solid var(--line); background: var(--card); padding: 10px; display: grid; gap: 8px; align-content: start; }
+  .side .sp b { display: flex; gap: 6px; align-items: center; font-size: 13px; color: var(--ink); }
+  .side .sp b img { width: 18px; height: 18px; }
+  .side .sp span { font-size: 12px; color: var(--sub); }
+  .ico { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; background: var(--card); }
+  kbd { font: 13px/1 ui-monospace, Consolas, monospace; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 6px; padding: 2px 6px; background: var(--card); }
+  h3 { font-size: 18px; margin: 40px 0 12px; }
+  dl { margin: 0; display: grid; gap: 10px; }
+  dl > div { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; }
+  dt { font-weight: 600; }
+  dd { margin: 4px 0 0; color: var(--sub); }
+  footer { margin-top: 32px; color: var(--sub); font-size: 13px; }
+  @media (max-width: 520px) { .body { margin-left: 0; } .side { grid-template-columns: 1fr 110px; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <svg viewBox="0 0 48 48" aria-hidden="true"><defs><linearGradient id="hd" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#e4e8ee"/></linearGradient><linearGradient id="fc" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f2414a"/><stop offset="1" stop-color="#c3141c"/></linearGradient></defs><rect x="22.9" y="4.5" width="2.2" height="6" rx="1.1" fill="#d61f26"/><circle cx="24" cy="4" r="3.1" fill="#e5252a"/><rect x="0.8" y="20" width="6" height="12" rx="3" fill="#2a2d34"/><rect x="41.2" y="20" width="6" height="12" rx="3" fill="#2a2d34"/><rect x="4.5" y="9.5" width="39" height="34" rx="14" fill="url(#hd)" stroke="#c9d0da"/><rect x="8.5" y="13.5" width="31" height="26" rx="10.5" fill="url(#fc)"/><path d="M28.6 16.4H22.4a2.9 2.9 0 0 0 0 5.8h3.2a2.9 2.9 0 0 1 0 5.8h-6.2" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><ellipse cx="14.6" cy="26.2" rx="1.75" ry="2.3" fill="#fff"/><ellipse cx="33.4" cy="26.2" rx="1.75" ry="2.3" fill="#fff"/><path d="M20.3 32.6q3.7 2.9 7.4 0" fill="none" stroke="#fff" stroke-width="2.1" stroke-linecap="round"/></svg>
+    <div>
+      <h1>Cài SIMI cho Chrome</h1>
+      <div class="lead" style="margin:2px 0 0">Làm một lần, khoảng 2 phút. Sau đó SIMI tự cập nhật.</div>
+    </div>
+  </header>
+  <p class="lead">SIMI nằm ở khung bên phải Chrome, biết bạn đang xem trang nào và làm giúp theo lệnh: tìm sản phẩm, so sánh giá, điền form, tóm tắt trang, dùng các skill của SIMI.</p>
+
+  <div class="note"><b>Cần có trước:</b> máy đã cài SIMI AI và đã bấm <b>Cập nhật SIMI</b> trong Văn Phòng AI (nút 🔌 Kết nối). Bước đó tải SIMI cho Chrome về máy và điền sẵn key của bạn.</div>
+
+  <ol class="steps">
+    <li>
+      <div class="sh"><h2>Mở trang Extensions của Chrome</h2></div>
+      <div class="body">
+        <p>Mở Chrome, dán dòng dưới vào thanh địa chỉ rồi bấm <kbd>Enter</kbd>. Hoặc bấm menu ⋮ → Extensions → Manage Extensions.</p>
+        <div class="copy"><code class="v">chrome://extensions</code><button class="cp" data-copy="chrome://extensions">Chép</button></div>
+      </div>
+    </li>
+    <li>
+      <div class="sh"><h2>Bật Developer mode</h2></div>
+      <div class="body">
+        <p>Ở góc trên bên phải trang, gạt công tắc <b>Developer mode</b> (Chế độ dành cho nhà phát triển) sang bật.</p>
+        <div class="shot" aria-hidden="true">
+          <div class="bar"><span class="dot"></span><span class="dot"></span><span class="url">chrome://extensions</span></div>
+          <div class="pane"><b>Extensions</b><span class="grow"></span><span class="tgl hl">Developer mode <i></i></span></div>
+        </div>
+      </div>
+    </li>
+    <li>
+      <div class="sh"><h2>Bấm Load unpacked và chọn thư mục SIMI</h2></div>
+      <div class="body">
+        <p>Bấm nút <b>Load unpacked</b> (Tải tiện ích đã giải nén) vừa hiện ra bên trái.</p>
+        <div class="shot" aria-hidden="true">
+          <div class="pane"><span class="fake-btn hl">Load unpacked</span><span class="fake-btn">Pack extension</span><span class="fake-btn">Update</span></div>
+        </div>
+        <p style="margin-top:12px">Cửa sổ chọn thư mục mở ra. Chép đường dẫn dưới, dán vào ô địa chỉ phía trên của cửa sổ, bấm <kbd>Enter</kbd>, rồi bấm <b>Select Folder</b>.</p>
+        <div class="copy"><code class="v" id="dir">%USERPROFILE%\.codex\browser-extension</code><button class="cp" data-copy-from="dir">Chép</button></div>
+        <p>Chọn đúng thư mục <b>browser-extension</b> (bên trong có file <code>manifest.json</code>), không chọn thư mục bên ngoài nó.</p>
+      </div>
+    </li>
+    <li>
+      <div class="sh"><h2>Thấy thẻ SIMI là xong</h2></div>
+      <div class="body">
+        <p>Danh sách có thêm thẻ <b>SIMI cho Chrome</b>, công tắc đang bật. Chrome sẽ mở trang chào mừng của SIMI.</p>
+        <div class="ext"><img src="icon48.png" alt=""><div><b>SIMI cho Chrome</b><small>Trợ lý SIMI ngay trong Chrome</small></div></div>
+      </div>
+    </li>
+    <li>
+      <div class="sh"><h2>Ghim SIMI lên thanh công cụ</h2></div>
+      <div class="body">
+        <p>Bấm biểu tượng mảnh ghép <span class="ico">🧩</span> cạnh thanh địa chỉ, tìm SIMI cho Chrome rồi bấm ghim 📌. Từ giờ mở SIMI bằng icon robot hoặc phím <kbd>Alt</kbd> + <kbd>S</kbd>.</p>
+        <div class="shot" aria-hidden="true">
+          <div class="bar"><span class="dot"></span><span class="dot"></span><span class="url">shopee.vn/…</span><span class="ico hl" style="border-radius:6px"><img src="icon16.png" alt="" width="16" height="16"></span></div>
+          <div class="side"><div class="page"><i></i><i></i><i></i></div><div class="sp"><b><img src="icon32.png" alt="">SIMI</b><span>Tìm 3 máy lọc nước dưới 5 triệu, so sánh giá</span></div></div>
+        </div>
+      </div>
+    </li>
+  </ol>
+
+  <h3>Gặp lỗi?</h3>
+  <dl>
+    <div><dt>Không tìm thấy thư mục .codex\browser-extension</dt><dd>Máy chưa tải SIMI cho Chrome. Mở Văn Phòng AI → 🔌 Kết nối → Cập nhật SIMI, chờ xong rồi làm lại bước 3.</dd></div>
+    <div><dt>Chrome báo "Manifest file is missing or unreadable"</dt><dd>Bạn đang chọn thư mục bên ngoài. Chọn vào trong thư mục browser-extension rồi mới bấm Select Folder.</dd></div>
+    <div><dt>Khung SIMI báo chưa có key</dt><dd>Chạy Cập nhật SIMI trong Văn Phòng AI, rồi bấm nút tải lại ↻ trên thẻ SIMI ở trang chrome://extensions. Hoặc bấm Details → Extension options và dán key.</dd></div>
+    <div><dt>Lỡ bấm Remove</dt><dd>Không sao, làm lại từ bước 3 là được. Key vẫn còn trong thư mục, không phải nhập lại.</dd></div>
+    <div><dt>Có cần cài lại khi có bản mới?</dt><dd>Không. SIMI cho Chrome tự cập nhật cùng SIMI. Chỉ cần đừng xoá hay di chuyển thư mục browser-extension.</dd></div>
+  </dl>
+
+  <footer>SIMI không gõ mật khẩu, mã OTP hay số thẻ thay bạn. Bước thanh toán, chuyển tiền hay xoá dữ liệu mà lệnh không nói rõ thì SIMI hỏi bạn trước.</footer>
+</main>
+<script>
+  // mở từ chính thư mục trên máy (file://) thì hiện đúng đường dẫn thật của máy này
+  try {
+    if (location.protocol === 'file:') {
+      const p = decodeURIComponent(location.pathname).replace(/^\/([A-Za-z]:)/, '$1').replace(/\/[^/]*$/, '');
+      document.getElementById('dir').textContent = /^[A-Za-z]:/.test(p) ? p.replace(/\//g, '\\') : p;
+    }
+  } catch (e) { /* giữ đường dẫn mặc định */ }
+  for (const b of document.querySelectorAll('button.cp')) {
+    b.addEventListener('click', async () => {
+      const text = b.dataset.copy || document.getElementById(b.dataset.copyFrom).textContent;
+      try { await navigator.clipboard.writeText(text); b.textContent = 'Đã chép'; b.classList.add('done'); }
+      catch (e) { const r = document.createRange(); r.selectNodeContents(b.previousElementSibling); const s = getSelection(); s.removeAllRanges(); s.addRange(r); b.textContent = 'Bấm Ctrl + C'; }
+      setTimeout(() => { b.textContent = 'Chép'; b.classList.remove('done'); }, 1800);
+    });
+  }
+</script>
+</body>
+</html>

@@ -1,16 +1,17 @@
 {
   "manifest_version": 3,
-  "name": "SIMI Browser Bridge",
-  "version": "1.0.0",
-  "description": "Gửi nội dung hiển thị của tab Chrome đã được người dùng cho phép tới LTN Gateway.",
-  "permissions": ["storage", "tabs", "scripting", "alarms"],
-  "host_permissions": ["<all_urls>", "http://127.0.0.1:20130/*"],
-  "background": {
-    "service_worker": "service-worker.js"
-  },
-  "action": {
-    "default_title": "SIMI Browser Bridge",
-    "default_popup": "popup.html"
-  },
-  "options_page": "options.html"
+  "name": "SIMI cho Chrome",
+  "short_name": "SIMI",
+  "version": "2.0.0",
+  "description": "Trợ lý SIMI ngay trong Chrome: biết trang anh đang xem, đọc, tìm, bấm, gõ, mở tab theo lệnh và dùng skill SIMI.",
+  "minimum_chrome_version": "116",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA0skzMSzIEm2oj+Qx9a5QBCLt3lVTbNfgjC9+4AW2rc23zE1W0RScWk4kRuBAO6got6fvKkUUo1V30m0q2dLINXmPN+sHbV4dvz1h7NwekeS4gj77/5nKcaj7+6EPFvtLXX+c/1SlmhxLk9zG9I3kgBghcA1nAudwF+apXlLTHP8klCY4H200H71zemBMSXCvmmOlTg5rqLEq70qO/nqWyxha7H84PI4CCgV7Th1eshLbrp1j9ZYYr7u+SzgKeHlI8u8uX5tEt5/jXSbXpl8opFaNMI3kz/VHBM6UTYzzMKrOVhw8H9UwdEwsgHKnJiGcPyY6SaY7U9ydQB+x7eTUTQIDAQAB",
+  "permissions": ["sidePanel", "tabs", "scripting", "storage", "alarms", "debugger"],
+  "host_permissions": ["<all_urls>"],
+  "background": { "service_worker": "service-worker.js" },
+  "side_panel": { "default_path": "sidepanel.html" },
+  "action": { "default_title": "Mở SIMI (Alt+S)", "default_icon": { "16": "icon16.png", "32": "icon32.png", "48": "icon48.png" } },
+  "icons": { "16": "icon16.png", "32": "icon32.png", "48": "icon48.png", "128": "icon128.png" },
+  "options_page": "options.html",
+  "commands": { "_execute_action": { "suggested_key": { "default": "Alt+S" }, "description": "Mở khung SIMI" } }
 }

@@ -171,6 +171,29 @@ function Get-OrCreateClientId {
   return $clientId
 }
 
+# SIMI cho Chrome: ghi cấu hình riêng của máy (Gateway, key team, mã máy) vào thư mục extension – file này không nằm
+# trong bộ tự cập nhật nên không bị ghi đè. Chrome chỉ cho nạp extension ngoài Web Store bằng tay: in hướng dẫn 1 lần.
+function Write-SimiChromeConfig {
+  param([string]$CodexHome, [string]$GatewayBaseUrl, [string]$TeamApiKey, [string]$ClientId)
+  try {
+    $dir = Join-Path $CodexHome "browser-extension"
+    if (-not (Test-Path -LiteralPath (Join-Path $dir "sidepanel.html"))) { return }
+    $firstTime = -not (Test-Path -LiteralPath (Join-Path $dir "simi-config.js"))
+    $json = [ordered]@{ gateway = $GatewayBaseUrl; key = $TeamApiKey; clientId = $ClientId } | ConvertTo-Json -Compress
+    [IO.File]::WriteAllText((Join-Path $dir "simi-config.js"), "self.SIMI_CONFIG = $json;`r`n", [Text.UTF8Encoding]::new($false))
+    $guide = Join-Path $dir "huong-dan.html"
+    Write-Host "  SIMI cho Chrome: $dir"
+    Write-Host "    Nạp 1 lần (đã nạp thì bỏ qua): Chrome → chrome://extensions → bật Developer mode → Load unpacked → chọn thư mục trên."
+    if (Test-Path -LiteralPath $guide) {
+      Write-Host "    Hướng dẫn có hình: $guide"
+      # lần đầu máy có SIMI cho Chrome: mở luôn trang hướng dẫn để nhân viên làm theo
+      if ($firstTime -and $env:SIMI_NO_OPEN_GUIDE -ne "1") { try { Start-Process -FilePath $guide | Out-Null } catch {} }
+    }
+  } catch {
+    Write-Warning "SIMI cho Chrome: chưa ghi được cấu hình – $($_.Exception.Message)"
+  }
+}
+
 # 🎭 Playwright MCP (github.com/microsoft/playwright-mcp) cho mọi máy: cài 1 lần vào <CODEX_HOME>\playwright-mcp, ghim phiên bản
 # (không tải lại mỗi lần mở Codex, không tự nhảy bản mới), dùng Chrome đã cài – không có thì Edge (Windows luôn có).
 # Lỗi gì cũng chỉ bỏ qua Playwright, không làm dừng bộ cài. Tắt: biến môi trường SIMI_NO_PLAYWRIGHT=1.
@@ -664,7 +687,17 @@ function Install-BrowserBridge {
   New-Item -ItemType Directory -Force -Path $credentialDir | Out-Null
   [IO.File]::WriteAllText($bridgeTokenPath, $BridgeToken, [Text.UTF8Encoding]::new($false))
   New-Item -ItemType Directory -Force -Path $extensionDir | Out-Null
-  foreach ($asset in @("manifest.json", "service-worker.js", "popup.html", "popup.js", "options.html", "options.js")) {
+  # SIMI cho Chrome: danh sách file lấy từ Gateway (files.txt); lỗi tải chỉ cảnh báo, không làm dừng bộ cài
+  $extensionFiles = @("manifest.json", "service-worker.js", "sidepanel.html", "sidepanel.css", "sidepanel.js", "tools.js", "page.js", "options.html", "options.js", "welcome.html", "icon16.png", "icon32.png", "icon48.png", "icon128.png")
+  try {
+    $listed = (Invoke-WebRequest -UseBasicParsing -Uri ([Uri]"$gatewayRoot/install/browser-extension/files.txt").AbsoluteUri -MaximumRedirection 0).Content
+    if ($listed -is [byte[]]) { $listed = [Text.Encoding]::UTF8.GetString($listed) }
+    $names = @([string]$listed -split "\r?\n" | ForEach-Object { $_.Trim() } | Where-Object { $_ -match '^[A-Za-z0-9._-]+$' })
+    if ($names.Count -gt 0) { $extensionFiles = $names }
+  } catch {
+    Write-Warning "SIMI cho Chrome: không đọc được danh sách file từ Gateway, dùng danh sách sẵn có."
+  }
+  foreach ($asset in $extensionFiles) {
     $assetPath = Join-Path $extensionDir $asset
     $assetTemp = "$assetPath.$([Guid]::NewGuid().ToString('N')).tmp"
     try {
@@ -672,6 +705,8 @@ function Install-BrowserBridge {
         -Uri ([Uri]"$gatewayRoot/install/browser-extension/$asset").AbsoluteUri `
         -OutFile $assetTemp -MaximumRedirection 0
       Move-Item -LiteralPath $assetTemp -Destination $assetPath -Force
+    } catch {
+      Write-Warning "SIMI cho Chrome: chưa tải được $asset – $($_.Exception.Message)"
     } finally {
       if (Test-Path -LiteralPath $assetTemp) { Remove-Item -LiteralPath $assetTemp -Force -ErrorAction SilentlyContinue }
     }
@@ -1699,6 +1734,7 @@ $gatewayRoot = $GatewayBaseUrl -replace '/v1$', ''
 $env:NINEROUTER_URL = $gatewayRoot
 $env:NINEROUTER_KEY = $TeamApiKey
 $env:LTN_BROWSER_BRIDGE_TOKEN = $browserBridgeToken
+Write-SimiChromeConfig -CodexHome $codexHome -GatewayBaseUrl $GatewayBaseUrl -TeamApiKey $TeamApiKey -ClientId $clientId
 
 $runtimeConfigStatus = Test-CodexManagedRuntimeConfig -ConfigPath $configPath
 if ($runtimeConfigStatus.Supported -and -not $runtimeConfigStatus.ConfigValid -and
