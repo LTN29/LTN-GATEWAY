@@ -96,18 +96,20 @@
     fn('wait', 'Chờ vài giây cho trang tải thêm (tối đa 10).', { seconds: { type: 'number' } }, ['seconds']),
     fn('screenshot', 'Chụp phần đang hiển thị của tab để xem bằng mắt (ảnh, biểu đồ, bố cục).'),
     fn('load_skill', 'Nạp hướng dẫn chi tiết của một skill SIMI rồi làm theo đúng quy trình trong đó.', { name: { type: 'string' } }, ['name']),
+    fn('update_plan', 'Lập / cập nhật kế hoạch cho việc nhiều bước (hiện thành danh sách việc cho người dùng xem). steps = toàn bộ danh sách việc (gửi khi lập mới hoặc đổi hướng); done = số thứ tự các việc vừa xong (bắt đầu từ 1).', { steps: { type: 'array', items: { type: 'string' }, description: 'Danh sách việc, mỗi việc 1 câu ngắn' }, done: { type: 'array', items: { type: 'integer' }, description: 'Số thứ tự việc đã xong' } }),
+    fn('save_note', 'Ghi 1 phát hiện / số liệu vào sổ ghi chép của việc này (tên mẫu, giá, thông số, lượt bán, link, kết luận…). Sổ luôn được gửi kèm và không bị thu gọn – câu trả lời cuối viết từ sổ.', { text: { type: 'string', description: '1–3 dòng, kèm link nguồn nếu có' } }, ['text']),
     fn('suggest_replies', 'Hiện 2–4 nút gợi ý câu trả lời tiếp theo cho người dùng bấm (mỗi gợi ý ngắn, viết như lời người dùng nói).', { options: { type: 'array', items: { type: 'string' }, minItems: 2, maxItems: 4 } }, ['options']),
   ];
   const LABEL = {
     read_url: 'Xem chi tiết', page_snapshot: 'Đọc trang', page_read: 'Đọc nội dung', find_text: 'Tìm chữ', click: 'Bấm', type: 'Điền', select_option: 'Chọn', press_key: 'Bấm phím',
     scroll: 'Cuộn', navigate: 'Mở trang', go_back: 'Quay lại', new_tab: 'Mở tab mới', list_tabs: 'Xem các tab', switch_tab: 'Chuyển tab', wait: 'Chờ',
-    screenshot: 'Chụp màn hình', load_skill: 'Nạp skill', suggest_replies: 'Gợi ý',
+    screenshot: 'Chụp màn hình', load_skill: 'Nạp skill', suggest_replies: 'Gợi ý', update_plan: 'Lập kế hoạch', save_note: 'Ghi chép',
   };
 
   // ctx: { tabId (tab đang điều khiển, có thể đổi), setTab(id), loadSkill(name), suggest(options) }
   async function run(ctx, name, args = {}) {
     const tabId = ctx.tabId;
-    const needTab = !['list_tabs', 'switch_tab', 'new_tab', 'read_url', 'load_skill', 'suggest_replies', 'wait'].includes(name);
+    const needTab = !['list_tabs', 'switch_tab', 'new_tab', 'read_url', 'load_skill', 'suggest_replies', 'update_plan', 'save_note', 'wait'].includes(name);
     if (needTab) {
       const tab = await chrome.tabs.get(tabId).catch(() => null);
       if (!tab) return 'Tab đang điều khiển đã đóng – gọi list_tabs rồi switch_tab, hoặc new_tab.';
@@ -174,6 +176,8 @@
         return { text: 'Ảnh chụp phần đang hiển thị của "' + tab.title + '".', image: url };
       }
       case 'load_skill': return ctx.loadSkill(String(args.name || '').replace(/^[/$]/, ''));
+      case 'update_plan': return ctx.plan(Array.isArray(args.steps) ? args.steps.map(String).filter(Boolean).slice(0, 15) : null, Array.isArray(args.done) ? args.done.map(Number) : []);
+      case 'save_note': { const t = String(args.text || '').trim(); if (!t) return 'Ghi chú trống.'; return ctx.note(t.slice(0, 1200)); }
       case 'suggest_replies': ctx.suggest((args.options || []).map(String).filter(Boolean).slice(0, 4)); return 'Đã hiện gợi ý.';
       default: return 'Không có công cụ ' + name;
     }
@@ -185,6 +189,7 @@
     if (name === 'page_read' && args.all) return 'Đọc hết trang (tự cuộn từ đầu tới cuối)';
     if (name === 'click' || name === 'select_option') return l + ' [' + (args.ref || '') + ']';
     if (name === 'type') return l + ' "' + String(args.text || '').slice(0, 40) + '"';
+    if (name === 'save_note') return 'Ghi chép: ' + String(args.text || '').replace(/\s+/g, ' ').slice(0, 60);
     if (name === 'read_url') return l + ' ' + String(args.url || '').replace(/^https?:\/\/(www\.)?/, '').slice(0, 48);
     if (name === 'navigate' || name === 'new_tab') return l + ' ' + String(args.url || '').replace(/^https?:\/\//, '').slice(0, 48);
     if (name === 'press_key') return l + ' ' + (args.key || '');

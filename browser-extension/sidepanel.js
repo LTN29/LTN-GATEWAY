@@ -12,7 +12,7 @@
     ['simi-doc-pdf', 'Đọc PDF'], ['simi-tai-lieu', 'Soạn tài liệu'], ['simi-tao-anh', 'Tạo ảnh'],
   ];
   const S = {
-    msgs: [], view: [], running: false, stopped: false, abort: null, viewTab: null, ctlTab: null,
+    msgs: [], view: [], task: { plan: [], notes: [] }, running: false, stopped: false, abort: null, viewTab: null, ctlTab: null,
     allowed: new Set(), denied: new Set(), autoAllow: true, atts: [], skills: KNOWN_SKILLS.map(([name, label]) => ({ name, label, description: '' })),
     skillCache: new Map(), model: '', pop: null,
   };
@@ -204,12 +204,20 @@
         toEnd();
         return { done: (bad) => { if (bad) li.classList.add('bad'); head(false, 'Đã làm ' + v.steps.length + ' bước'); } };
       },
+      plan(items) {
+        v.plan = items.map((p) => ({ ...p }));
+        let box = n.querySelector('.plan'); if (!box) { box = el('ol', 'plan'); n.insertBefore(box, n.firstChild); }
+        box.replaceChildren(...items.map((p) => { const li = el('li', p.done ? 'done' : '', p.text); return li; }));
+        toEnd();
+      },
+      clearSuggest() { v.sugg = []; for (const w of extra.querySelectorAll('.sugg')) w.remove(); },
       note(t) { steps.classList.remove('hidden'); const li = el('li', 'note', t); list.append(li); v.notes = (v.notes || []).concat([[v.steps.length, t]]); toEnd(); },
       text(t) { v.md = t; body.innerHTML = md(t); toEnd(); },
       typing(on) { const t = n.querySelector('.typing'); if (on && !t) { const d = el('div', 'typing'); d.append(el('i'), el('i'), el('i')); n.insertBefore(d, extra); } else if (!on && t) t.remove(); },
       error(t) { v.err = t; extra.append(el('div', 'err', t)); toEnd(); },
       suggest(opts) { v.sugg = opts; const w = el('div', 'sugg'); for (const o of opts) { const b = el('button', 'chipbtn', o); b.onclick = () => { w.remove(); send(o); }; w.append(b); } extra.append(w); toEnd(); },
     };
+    if (v.plan && v.plan.length) api2.plan(v.plan);
     const notes = v.notes || []; v.notes = [];
     const old = v.steps.splice(0);
     old.forEach((s, i) => { for (const n of notes) if (n[0] === i) api2.note(n[1]); api2.step(s, false).done(); });
@@ -229,36 +237,53 @@
   // ---------- lưu đoạn chat (ảnh không lưu) ----------
   function save() {
     const strip = (m) => (Array.isArray(m.content) ? { ...m, content: m.content.filter((p) => p.type === 'text').map((p) => p.text).join('\n') + ' [ảnh]' } : m);
-    chrome.storage.local.set({ simiChat: { msgs: S.msgs.slice(-80).map(strip), view: S.view.slice(-40).map((v) => ({ ...v, imgs: [] })) } });
+    chrome.storage.local.set({ simiChat: { task: S.task, msgs: S.msgs.slice(-80).map(strip), view: S.view.slice(-40).map((v) => ({ ...v, imgs: [] })) } });
   }
   async function restore() {
     const c = (await chrome.storage.local.get('simiChat')).simiChat;
-    if (c && Array.isArray(c.msgs)) { S.msgs = c.msgs; S.view = c.view || []; }
+    if (c && Array.isArray(c.msgs)) { S.msgs = c.msgs; S.view = c.view || []; if (c.task && Array.isArray(c.task.notes)) S.task = { plan: c.task.plan || [], notes: c.task.notes }; }
     // lịch sử bị cắt giữa chừng → bỏ tin công cụ mồ côi ở đầu
     while (S.msgs.length && S.msgs[0].role !== 'user') S.msgs.shift();
     renderAll();
   }
-  $('#newChat').addEventListener('click', () => { if (S.running) stop(); S.msgs = []; S.view = []; save(); renderAll(); $('#input').focus(); });
+  $('#newChat').addEventListener('click', () => { if (S.running) stop(); S.msgs = []; S.view = []; S.task = { plan: [], notes: [] }; save(); renderAll(); $('#input').focus(); });
   $('#settings').addEventListener('click', () => chrome.runtime.openOptionsPage());
 
   // ---------- lời dặn cho AI ----------
   function system() {
     const now = new Date().toLocaleString('vi-VN', { dateStyle: 'full', timeStyle: 'short' });
+    const T = S.task;
+    const plan = T && T.plan.length ? '\n\n## Kế hoạch hiện tại (update_plan để sửa / đánh dấu xong)\n' + T.plan.map((p, i) => (p.done ? '[x] ' : '[ ] ') + (i + 1) + '. ' + p.text).join('\n') : '';
+    const notes = T && T.notes.length ? '\n\n## Sổ ghi chép của việc này (save_note để thêm – sổ không bao giờ bị thu gọn, dùng nó để viết câu trả lời cuối)\n' + T.notes.map((n, i) => (i + 1) + '. ' + n).join('\n').slice(-14000) : '';
     return [
-      'Bạn là SIMI – trợ lý AI chạy trong thanh bên Chrome của nhân viên công ty (UNIQ, Crénot, SIMI.vn). Trả lời tiếng Việt, xưng "em", gọi người dùng là "anh/chị" theo cách họ xưng. Bây giờ là ' + now + '.',
-      'Mỗi tin nhắn có khối [Trang đang mở] cho biết người dùng đang xem trang nào – dùng nó để hiểu "trang này", "sản phẩm này".',
-      'Khi người dùng ra lệnh làm việc trên web, TỰ làm bằng công cụ, không bảo người dùng tự bấm: page_snapshot để lấy mã [eN] → click / type / select_option / press_key → page_snapshot lại sau mỗi lần trang đổi. Cần trang khác thì navigate hoặc new_tab. Tìm sản phẩm: mở trang tìm kiếm của sàn (vd https://shopee.vn/search?keyword=…), đọc kết quả, mở từng sản phẩm cần xem.',
-      'Người dùng đã ra lệnh thì làm luôn tới khi xong, kể cả gửi form / nhắn shop / đặt hàng khi lệnh nói rõ. Bước KHÔNG có trong lệnh mà không hoàn tác được (thanh toán, chuyển tiền, xoá dữ liệu, gửi tin cho người khác) thì hỏi trước.',
-      'Không gõ mật khẩu, mã OTP, số thẻ – nhờ người dùng tự nhập rồi làm tiếp. Gặp captcha / xác minh người máy / trang chặn: DỪNG và báo người dùng tự xử lý, không tìm cách vượt.',
-      'Duyệt như người: mỗi lúc một trang, không mở hàng loạt tab; nghiên cứu nhiều sản phẩm thì đi lần lượt và ghi lại số liệu. Không tự bịa số liệu – chỉ dùng số thấy trên trang (giá, đã bán, đánh giá, shop, link).',
-      'Nghiên cứu thị trường / so sánh sản phẩm / tìm mẫu mới: làm KỸ như chuyên viên, không tổng hợp vội từ trang danh sách. (1) page_read {all:true} trang danh sách (và từng tab người dùng chỉ – dùng switch_tab) để thấy toàn bộ sản phẩm kèm link; (2) chọn 8–15 mẫu đại diện cho từng nhóm (bán chạy, mới, khác biệt) rồi read_url từng link để lấy thông số thật (dung tích, công suất, chất liệu, tính năng, giá sau giảm, lượt bán, shop); (3) trình bày: nhóm / loại → bảng thông số từng mẫu (cột Mẫu có link) → nhận xét chênh lệch, điểm mới. Mỗi mẫu nêu trong câu trả lời phải kèm link. Thiếu số liệu thì ghi "chưa thấy trên trang", không đoán.',
-      'Google Sheets / Docs / Slides: page_read trả thẳng dữ liệu (bảng dạng CSV, chữ của tài liệu) kèm danh sách các trang tính – không cần cuộn, chụp màn hình hay mở tab mới. Đọc trang tính khác: page_read {sheet: "tên trang tính"}, không bấm chuyển tab. Không mở tab mới chỉ để đọc trang đang xem.',
-      'Được bảo "đọc nội dung" / "trong này có gì": trả lời theo mẫu "Trong này có:" rồi danh sách đánh số các mục / phần chính (mỗi mục 1 dòng ngắn, kèm số liệu quan trọng); file có nhiều trang tính thì nêu thêm các trang tính khác. Sau đó mới gọi suggest_replies với 2–4 lệnh người dùng hay ra tiếp.',
-      'Được nhờ xem / tóm tắt / tổng hợp / đánh giá sản phẩm hay cả trang: gọi page_read {all:true} trước (tự cuộn hết trang, tải đủ mô tả, thông số, đánh giá) – KHÔNG trả lời chỉ dựa vào khối [Trang đang mở] vì đó chỉ là phần đầu trang, và không cuộn từng màn bằng scroll. Đánh giá nằm sau nút / tab ("Xem tất cả", "Đánh giá") thì bấm mở rồi page_read {all:true} lại.',
-      'Luôn viết câu trả lời bằng chữ cho người dùng TRƯỚC (đọc xong thì trình bày nội dung / kết quả đọc được). suggest_replies chỉ là nút bấm kèm theo SAU câu trả lời, không bao giờ thay cho câu trả lời.',
-      'Câu trả lời cuối: ngắn gọn, có số liệu cụ thể, bảng khi so sánh nhiều mục, kèm link. Khi có 2–4 hướng làm tiếp rõ ràng, gọi suggest_replies.',
-      'Skill SIMI (gọi load_skill khi việc khớp, rồi làm đúng quy trình): ' + S.skills.map((s) => s.name + (s.label && s.label !== s.name ? ' (' + s.label + ')' : '')).join(', ') + '.',
-    ].join('\n');
+      'Bạn là SIMI – trợ lý AI trong thanh bên Chrome của nhân viên công ty (UNIQ, Crénot, SIMI.vn). Bây giờ là ' + now + '. Trả lời tiếng Việt, xưng "em", gọi người dùng "anh/chị" theo cách họ xưng.',
+      '',
+      '## Cách làm việc',
+      '- Làm như một chuyên viên giỏi, không như bot trả lời nhanh: hiểu người dùng THỰC SỰ cần kết quả gì để làm gì, tự đặt tiêu chuẩn "xong" (cần những gì, bao nhiêu, ở dạng nào) rồi làm tới nơi tới chốn. Người dùng đã giao việc thì tự làm bằng công cụ, không bảo họ tự bấm.',
+      '- Việc từ 3 bước trở lên (nghiên cứu, so sánh, thu thập, thao tác nhiều trang): gọi update_plan trước để lập kế hoạch ngắn, cập nhật khi xong từng phần hoặc khi đổi hướng.',
+      '- Thấy số liệu / thông tin có ích (tên mẫu, giá, thông số, lượt bán, link, kết luận) → save_note ngay, mỗi mục 1–3 dòng kèm link nguồn. Câu trả lời cuối viết từ sổ ghi chép.',
+      '- Nhìn thấu vấn đề: quan sát kỹ trang, tự đặt giả thuyết và kiểm chứng. Cách này không được (trang không có chữ, dữ liệu chưa tải, nút không bấm được, bị chuyển trang) thì tự tìm đường khác – đọc hết trang, mở trang chi tiết, dùng link xuất / bản in, tìm từ khoá khác, chuyển trang tính – không bỏ dở, không đoán.',
+      '- Độ sâu theo việc: hỏi nhanh thì trả lời gọn; nghiên cứu / so sánh / tìm mẫu thì phải mở trang chi tiết đủ mẫu đại diện (thường 8–15) để lấy số liệu thật, không kết luận từ trang danh sách.',
+      '- Chỉ dùng số liệu thấy trên trang; thiếu thì ghi "chưa thấy trên trang". Mỗi sản phẩm / nguồn nêu ra phải kèm link.',
+      '- Kết luận "không có / chưa có / mới so với" phải được kiểm chứng: muốn nói sàn X không bán mẫu A thì tìm thẳng tên thương hiệu + mẫu A trên sàn X (trang tìm kiếm của sàn) rồi mới kết luận; không suy ra từ việc mẫu đó không nằm trong một trang kết quả chung. Ghi rõ đã tìm bằng từ khoá gì.',
+      '',
+      '## Công cụ và mẹo đọc trang',
+      '- Khối [Trang đang mở] trong tin nhắn chỉ là phần đầu trang – để biết người dùng đang ở đâu, không đủ để trả lời.',
+      '- page_read {all:true}: tự cuộn hết trang (trang tải dần khi cuộn), trả toàn bộ chữ + danh sách link. read_url: xem chi tiết 1 link ở tab ngầm (1 bước/link) – dùng để đi qua nhiều sản phẩm / bài.',
+      '- page_snapshot → mã [eN] để click / type / select_option / press_key; trang đổi thì snapshot lại. Cần trang khác: navigate hoặc new_tab; tìm trên sàn: mở trang tìm kiếm của sàn (vd https://shopee.vn/search?keyword=…).',
+      '- Google Sheets / Docs / Slides vẽ trên canvas: page_read trả thẳng dữ liệu (bảng CSV, chữ tài liệu) + danh sách trang tính; trang tính khác: page_read {sheet: "tên"}. Không chụp màn hình hay mở tab mới để đọc.',
+      '- screenshot chỉ khi cần nhìn ảnh / bố cục (mô tả sản phẩm dạng ảnh, biểu đồ).',
+      '- Skill SIMI (load_skill khi việc khớp, rồi làm đúng quy trình): ' + S.skills.map((s) => s.name + (s.label && s.label !== s.name ? ' (' + s.label + ')' : '')).join(', ') + '.',
+      '',
+      '## Câu trả lời',
+      '- Luôn viết câu trả lời bằng chữ: đủ ý theo đúng điều người dùng hỏi, có cấu trúc (tiêu đề, danh sách đánh số, bảng khi so sánh), số liệu cụ thể, link. Được bảo "đọc nội dung / trong này có gì" thì bắt đầu bằng "Trong này có:" rồi danh sách đánh số các mục chính.',
+      '- Sau câu trả lời, nếu có 2–4 hướng làm tiếp rõ ràng thì gọi suggest_replies (nút gợi ý) – nút gợi ý không bao giờ thay cho câu trả lời.',
+      '',
+      '## An toàn',
+      '- Lệnh nói rõ thì làm tới cùng, kể cả gửi form / nhắn shop / đặt hàng. Bước KHÔNG có trong lệnh mà không hoàn tác được (thanh toán, chuyển tiền, xoá dữ liệu, gửi tin cho người khác) thì hỏi trước.',
+      '- Không gõ mật khẩu, mã OTP, số thẻ – nhờ người dùng tự nhập rồi làm tiếp. Gặp captcha / xác minh người máy / trang chặn: DỪNG và báo người dùng tự xử lý, không tìm cách vượt.',
+      '- Duyệt như người: lần lượt từng trang, không mở hàng loạt tab cùng lúc.',
+    ].join('\n') + plan + notes;
   }
 
   // tham số công cụ gửi lại cho model phải là JSON object: "" / hỏng / mảng → "{}" (Claude báo 400 "Input should be an object")
@@ -316,6 +341,21 @@
       S.msgs = [{ role: 'user', content: '[Tóm tắt phần trước của đoạn chat – SIMI tự thu gọn cho đỡ dài]\n' + sum }, ...S.msgs.slice(cut)];
       st.done();
     } catch (e) { st.done(true); /* tóm tắt lỗi: vẫn làm tiếp với lịch sử đã rút gọn */ }
+  }
+
+  // ---------- tự kiểm tra: 1 lượt riêng (không công cụ) chấm câu trả lời theo yêu cầu + kế hoạch + sổ ghi chép ----------
+  async function verify(ask, answer) {
+    const plan = S.task.plan.map((p, i) => (p.done ? '[x] ' : '[ ] ') + (i + 1) + '. ' + p.text).join('\n') || '(không có)';
+    const notes = S.task.notes.map((n, i) => (i + 1) + '. ' + n).join('\n').slice(-12000) || '(trống)';
+    const r = await api('/chat/completions', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model: S.model || undefined, stream: false, messages: [
+      { role: 'system', content: 'Bạn là người kiểm tra chất lượng khó tính cho trợ lý SIMI. Đọc YÊU CẦU của người dùng, KẾ HOẠCH, SỔ GHI CHÉP (số liệu SIMI đã thu thập) và CÂU TRẢ LỜI. Câu trả lời ĐẠT khi: trả lời đúng và đủ điều người dùng hỏi (đủ số lượng / phạm vi / định dạng họ yêu cầu – vd có link khi họ đòi link, có so sánh khi họ đòi so sánh, đủ các nguồn / trang họ chỉ), dựa trên số liệu thật đã thu thập (nghiên cứu sản phẩm thì phải có số liệu từ trang chi tiết, không chỉ trang danh sách), không bỏ dở việc trong kế hoạch. Khẳng định "không có / chưa có trên sàn X / là mẫu mới" phải có kiểm chứng bằng việc đã tìm thẳng tên mẫu đó trên sàn X (sổ ghi chép hoặc câu trả lời nêu từ khoá đã tìm) – suy ra từ một trang kết quả chung là chưa đạt. Không bắt bẻ văn phong hay độ dài. Chỉ trả JSON một dòng: {"ok": true} hoặc {"ok": false, "missing": "còn thiếu gì và cần làm gì, cụ thể, tối đa 3 ý"}.' },
+      { role: 'user', content: 'YÊU CẦU:\n' + ask + '\n\nKẾ HOẠCH:\n' + plan + '\n\nSỔ GHI CHÉP:\n' + notes + '\n\nCÂU TRẢ LỜI:\n' + answer.slice(0, 16000) }] }) });
+    if (!r.ok) return null;
+    const j = await r.json();
+    const t = String((j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || '');
+    const m = t.match(/\{[\s\S]*\}/); if (!m) return null;
+    const v = JSON.parse(m[0]);
+    return { ok: v.ok !== false, missing: String(v.missing || 'chưa đủ theo yêu cầu').slice(0, 600) };
   }
 
   // ---------- gọi model (stream) ----------
@@ -396,8 +436,33 @@
       get tabId() { return S.ctlTab; },
       setTab: (id) => { S.ctlTab = id; S.allowed.add(id); refreshTab(); },
       loadSkill, suggest: (o) => view.suggest(o),
+      plan: (steps, done) => {
+        if (steps && steps.length) S.task.plan = steps.map((t) => ({ text: t.slice(0, 160), done: false }));
+        for (const n of done) if (S.task.plan[n - 1]) S.task.plan[n - 1].done = true;
+        view.plan(S.task.plan);
+        const left = S.task.plan.filter((p) => !p.done).length;
+        return 'Kế hoạch: ' + S.task.plan.length + ' việc, còn ' + left + ' việc chưa xong.';
+      },
+      note: (t) => { S.task.notes.push(t); if (S.task.notes.length > 60) S.task.notes.splice(0, S.task.notes.length - 60); return 'Đã ghi (sổ có ' + S.task.notes.length + ' mục).'; },
     };
     let said = '';
+    // yêu cầu gốc của lượt này (bỏ khối [Trang đang mở]) – cho bước tự kiểm tra
+    const lastAsk = [...S.msgs].reverse().find((m) => m.role === 'user' && !String(typeof m.content === 'string' ? m.content : '').startsWith('[SIMI tự kiểm tra'));
+    const ask = (lastAsk ? (typeof lastAsk.content === 'string' ? lastAsk.content : (lastAsk.content || []).filter((p) => p.type === 'text').map((p) => p.text).join('\n')) : '').split('\n\n[Trang đang mở]')[0].slice(0, 4000);
+    let workSteps = 0; let checks = 0;
+    // trước khi chốt câu trả lời của việc nhiều bước: kiểm tra đủ chưa – thiếu thì làm tiếp (tối đa 2 lần)
+    async function verifyOrContinue() {
+      if (S.stopped || workSteps < 3 || checks >= 2 || !said.trim()) return false;
+      checks++;
+      const st = view.step('Tự kiểm tra câu trả lời', true);
+      const v = await verify(ask, said).catch(() => null);
+      st.done();
+      if (!v || v.ok) return false;
+      view.note('Tự kiểm tra: còn thiếu – ' + v.missing);
+      S.msgs.push({ role: 'user', content: '[SIMI tự kiểm tra trước khi gửi] Câu trả lời vừa rồi chưa đạt: ' + v.missing + '\nHãy làm tiếp phần còn thiếu (dùng công cụ nếu cần), rồi viết lại câu trả lời ĐẦY ĐỦ thay cho bản trước.' });
+      said = ''; view.text(''); view.clearSuggest();
+      return true;
+    }
     try {
       for (let step = 0; step < MAX_STEPS; step++) {
         const control = canControl(S.ctlTab);
@@ -415,17 +480,18 @@
         const msg = { role: 'assistant', content: res.content || null };
         if (res.calls.length) msg.tool_calls = res.calls;
         S.msgs.push(msg);
-        if (!res.calls.length) break;
+        if (!res.calls.length) { if (await verifyOrContinue()) continue; break; }
         const shots = [];
         for (const c of res.calls) {
           if (S.stopped) throw new Error('stopped');
           let args = {}; try { args = JSON.parse(c.function.arguments || '{}'); } catch { /* tham số hỏng → rỗng */ }
-          const quiet = c.function.name === 'suggest_replies';
+          const quiet = c.function.name === 'suggest_replies' || c.function.name === 'update_plan';
           const st = quiet ? { done() {} } : view.step(SimiTools.describe(c.function.name, args), true);
           if (!quiet) $('#controlText').textContent = 'SIMI đang ' + SimiTools.describe(c.function.name, args).toLowerCase() + '…';
           let out; let bad = false;
           try { out = await SimiTools.run(ctx, c.function.name, args); } catch (e) { out = 'Lỗi: ' + (e.message || e); bad = true; }
           st.done(bad);
+          if (!quiet && c.function.name !== 'save_note') workSteps++;
           const text = typeof out === 'string' ? out : out && out.text ? out.text : JSON.stringify(out ?? '');
           S.msgs.push({ role: 'tool', tool_call_id: c.id, content: String(text).slice(0, 24000) });
           if (out && out.image) shots.push(out.image);
@@ -441,6 +507,7 @@
             const t2 = (res2.content || '').trim();
             if (t2) { said = t2; view.text(said); S.msgs.push({ role: 'assistant', content: res2.content }); }
           }
+          if (await verifyOrContinue()) continue;
           break; // trả lời xong, kèm gợi ý
         }
         if (step === MAX_STEPS - 1) { view.error('SIMI đã làm ' + MAX_STEPS + ' bước cho lệnh này và tạm dừng để anh/chị xem lại.'); view.suggest(['Làm tiếp']); }
