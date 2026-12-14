@@ -251,8 +251,10 @@
       'Người dùng đã ra lệnh thì làm luôn tới khi xong, kể cả gửi form / nhắn shop / đặt hàng khi lệnh nói rõ. Bước KHÔNG có trong lệnh mà không hoàn tác được (thanh toán, chuyển tiền, xoá dữ liệu, gửi tin cho người khác) thì hỏi trước.',
       'Không gõ mật khẩu, mã OTP, số thẻ – nhờ người dùng tự nhập rồi làm tiếp. Gặp captcha / xác minh người máy / trang chặn: DỪNG và báo người dùng tự xử lý, không tìm cách vượt.',
       'Duyệt như người: mỗi lúc một trang, không mở hàng loạt tab; nghiên cứu nhiều sản phẩm thì đi lần lượt và ghi lại số liệu. Không tự bịa số liệu – chỉ dùng số thấy trên trang (giá, đã bán, đánh giá, shop, link).',
-      'Google Sheets / Docs / Slides: page_read trả thẳng dữ liệu (bảng dạng CSV, chữ của tài liệu) – không cần cuộn, chụp màn hình hay mở tab mới. Không mở tab mới chỉ để đọc trang đang xem.',
+      'Google Sheets / Docs / Slides: page_read trả thẳng dữ liệu (bảng dạng CSV, chữ của tài liệu) kèm danh sách các trang tính – không cần cuộn, chụp màn hình hay mở tab mới. Đọc trang tính khác: page_read {sheet: "tên trang tính"}, không bấm chuyển tab. Không mở tab mới chỉ để đọc trang đang xem.',
+      'Được bảo "đọc nội dung" / "trong này có gì": trả lời theo mẫu "Trong này có:" rồi danh sách đánh số các mục / phần chính (mỗi mục 1 dòng ngắn, kèm số liệu quan trọng); file có nhiều trang tính thì nêu thêm các trang tính khác. Sau đó mới gọi suggest_replies với 2–4 lệnh người dùng hay ra tiếp.',
       'Được nhờ xem / tóm tắt / tổng hợp / đánh giá sản phẩm hay cả trang: gọi page_read {all:true} trước (tự cuộn hết trang, tải đủ mô tả, thông số, đánh giá) – KHÔNG trả lời chỉ dựa vào khối [Trang đang mở] vì đó chỉ là phần đầu trang, và không cuộn từng màn bằng scroll. Đánh giá nằm sau nút / tab ("Xem tất cả", "Đánh giá") thì bấm mở rồi page_read {all:true} lại.',
+      'Luôn viết câu trả lời bằng chữ cho người dùng TRƯỚC (đọc xong thì trình bày nội dung / kết quả đọc được). suggest_replies chỉ là nút bấm kèm theo SAU câu trả lời, không bao giờ thay cho câu trả lời.',
       'Câu trả lời cuối: ngắn gọn, có số liệu cụ thể, bảng khi so sánh nhiều mục, kèm link. Khi có 2–4 hướng làm tiếp rõ ràng, gọi suggest_replies.',
       'Skill SIMI (gọi load_skill khi việc khớp, rồi làm đúng quy trình): ' + S.skills.map((s) => s.name + (s.label && s.label !== s.name ? ' (' + s.label + ')' : '')).join(', ') + '.',
     ].join('\n');
@@ -320,7 +322,7 @@
     S.abort = new AbortController();
     const r = await api('/chat/completions', {
       method: 'POST', signal: S.abort.signal, headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ model: S.model || undefined, stream: true, messages: [{ role: 'system', content: system() }, ...history()], tools, tool_choice: 'auto' }),
+      body: JSON.stringify({ model: S.model || undefined, stream: true, messages: [{ role: 'system', content: system() }, ...history()], ...(tools && tools.length ? { tools, tool_choice: 'auto' } : {}) }),
     });
     if (!r.ok) {
       let msg = ''; try { const j = await r.json(); msg = (j.error && j.error.message) || JSON.stringify(j).slice(0, 300); } catch { msg = await r.text().catch(() => ''); }
@@ -429,7 +431,17 @@
         }
         // ảnh chụp gửi sau khi đủ kết quả công cụ (không chen giữa các kết quả của cùng 1 lượt)
         if (shots.length) S.msgs.push({ role: 'user', content: [{ type: 'text', text: '(Ảnh chụp từ công cụ screenshot)' }, ...shots.map((url) => ({ type: 'image_url', image_url: { url } }))] });
-        if (res.calls.every((c) => c.function.name === 'suggest_replies')) break; // trả lời xong, chỉ kèm gợi ý
+        if (res.calls.every((c) => c.function.name === 'suggest_replies')) {
+          // Claude hay đọc xong rồi chỉ đưa nút gợi ý mà không viết chữ nào (chỉ nghĩ ngầm) → hỏi lại 1 lượt KHÔNG kèm công cụ để lấy câu trả lời
+          if (!said.trim()) {
+            view.typing(true);
+            const res2 = await chat(view, null, '');
+            view.typing(false);
+            const t2 = (res2.content || '').trim();
+            if (t2) { said = t2; view.text(said); S.msgs.push({ role: 'assistant', content: res2.content }); }
+          }
+          break; // trả lời xong, kèm gợi ý
+        }
         if (step === MAX_STEPS - 1) { view.error('SIMI đã làm ' + MAX_STEPS + ' bước cho lệnh này và tạm dừng để anh/chị xem lại.'); view.suggest(['Làm tiếp']); }
       }
       // xong mà phần trả lời vẫn trống → đưa đoạn SIMI viết cuối cùng (đang nằm trong danh sách bước) ra ngoài

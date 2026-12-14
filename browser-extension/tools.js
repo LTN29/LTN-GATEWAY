@@ -80,7 +80,7 @@
   const REF = { type: 'string', description: 'Mã phần tử dạng e12 lấy từ page_snapshot' };
   const DEFS = [
     fn('page_snapshot', 'Đọc tab đang điều khiển: tiêu đề, URL, các nút / ô nhập / link kèm mã [eN], và nội dung chính. Gọi trước khi bấm / gõ, và gọi lại sau mỗi lần trang đổi.', { full: { type: 'boolean', description: 'true = lấy nhiều phần tử và nội dung hơn' } }),
-    fn('page_read', 'Đọc chữ của tab (bài viết, mô tả sản phẩm, bảng giá…). all=true: tự cuộn HẾT trang từ đầu tới cuối (1 bước, tối đa ~25 giây) để trang tải đủ mô tả, thông số, đánh giá rồi đọc tất cả – dùng khi cần xem / tổng hợp / đánh giá cả trang hoặc sản phẩm, thay vì cuộn từng màn.', { all: { type: 'boolean', description: 'true = tự cuộn hết trang rồi đọc (nên dùng cho trang sản phẩm, bài dài)' }, max: { type: 'integer', description: 'Số ký tự tối đa, mặc định 20000 (all: 40000)' } }),
+    fn('page_read', 'Đọc chữ của tab (bài viết, mô tả sản phẩm, bảng giá…). all=true: tự cuộn HẾT trang từ đầu tới cuối (1 bước, tối đa ~25 giây) để trang tải đủ mô tả, thông số, đánh giá rồi đọc tất cả – dùng khi cần xem / tổng hợp / đánh giá cả trang hoặc sản phẩm, thay vì cuộn từng màn.', { all: { type: 'boolean', description: 'true = tự cuộn hết trang rồi đọc (nên dùng cho trang sản phẩm, bài dài)' }, sheet: { type: 'string', description: 'Google Sheets: tên trang tính cần đọc (không cần bấm sang); bỏ trống = trang đang mở' }, max: { type: 'integer', description: 'Số ký tự tối đa, mặc định 20000 (all: 40000)' } }),
     fn('find_text', 'Tìm các dòng chữ trên trang có chứa từ khoá.', { text: { type: 'string' } }, ['text']),
     fn('click', 'Bấm vào phần tử theo mã [eN].', { ref: REF }, ['ref']),
     fn('type', 'Điền chữ vào ô nhập theo mã [eN] (thay nội dung cũ). submit=true để bấm Enter sau khi điền (vd ô tìm kiếm).', { ref: REF, text: { type: 'string' }, submit: { type: 'boolean' } }, ['ref', 'text']),
@@ -114,7 +114,7 @@
     }
     switch (name) {
       case 'page_snapshot': return inPage(tabId, 'snapshot', 14000, !!args.full);
-      case 'page_read': return args.all ? inPage(tabId, 'readAll', Math.min(60000, Number(args.max) || 40000)) : inPage(tabId, 'read', Math.min(60000, Number(args.max) || 20000));
+      case 'page_read': return args.all ? inPage(tabId, 'readAll', Math.min(60000, Number(args.max) || 40000), String(args.sheet || '')) : inPage(tabId, 'read', Math.min(60000, Number(args.max) || 20000), String(args.sheet || ''));
       case 'find_text': { const r = await inPage(tabId, 'findText', args.text); return r.length ? r.join('\n') : 'Không thấy "' + args.text + '" trên trang.'; }
       case 'click': {
         const at = await inPage(tabId, 'locate', args.ref);
@@ -169,6 +169,7 @@
 
   const describe = (name, args = {}) => {
     const l = LABEL[name] || name;
+    if (name === 'page_read' && args.sheet) return 'Đọc trang tính "' + String(args.sheet).slice(0, 40) + '"';
     if (name === 'page_read' && args.all) return 'Đọc hết trang (tự cuộn từ đầu tới cuối)';
     if (name === 'click' || name === 'select_option') return l + ' [' + (args.ref || '') + ']';
     if (name === 'type') return l + ' "' + String(args.text || '').slice(0, 40) + '"';

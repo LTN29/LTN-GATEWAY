@@ -2,7 +2,7 @@
 // Đọc trang thành văn bản gọn có mã [eN] cho từng nút / ô nhập, bấm, điền, cuộn, nhận biết captcha và ô nhạy cảm.
 // Được nạp lại mỗi lần cần (an toàn khi nạp nhiều lần).
 (() => {
-  if (globalThis.__simiPage && globalThis.__simiPage.v === 4) return;
+  if (globalThis.__simiPage && globalThis.__simiPage.v === 5) return;
   const clean = (t, n) => String(t || '').replace(/\s+/g, ' ').trim().slice(0, n);
   const vis = (el) => {
     const r = el.getBoundingClientRect(); if (r.width < 2 || r.height < 2) return false;
@@ -99,35 +99,40 @@
 
   // Google Sheets / Docs / Slides vẽ nội dung lên canvas → innerText không có số liệu. Lấy bằng link xuất của chính Google
   // (fetch cùng trang, dùng phiên đăng nhập sẵn có) – không mở tab mới, không tạo file.
-  async function googleText(max) {
+  async function googleText(max, sheet) {
     if (location.hostname !== 'docs.google.com') return null;
     const m = location.pathname.match(/^\/(spreadsheets|document|presentation)\/d\/([\w-]+)/);
     if (!m) return null;
     const [, kind, id] = m;
     const gid = (location.hash.match(/gid=(\d+)/) || location.search.match(/gid=(\d+)/) || [])[1] || '0';
-    const url = kind === 'spreadsheets' ? '/spreadsheets/d/' + id + '/gviz/tq?tqx=out:csv&gid=' + gid
+    // các trang tính của file (thanh tab dưới cùng) – để đọc trang khác theo tên mà không cần bấm sang
+    const tabs = kind === 'spreadsheets' ? [...new Set([...document.querySelectorAll('.docs-sheet-tab-name')].map((n) => n.textContent.trim()).filter(Boolean))] : [];
+    const active = kind === 'spreadsheets' ? ((document.querySelector('.docs-sheet-active-tab .docs-sheet-tab-name') || {}).textContent || '').trim() : '';
+    const want = sheet ? (tabs.find((t) => t.toLowerCase() === String(sheet).toLowerCase()) || tabs.find((t) => t.toLowerCase().includes(String(sheet).toLowerCase())) || String(sheet)) : '';
+    const url = kind === 'spreadsheets' ? '/spreadsheets/d/' + id + '/gviz/tq?tqx=out:csv&' + (want ? 'sheet=' + encodeURIComponent(want) : 'gid=' + gid)
       : kind === 'document' ? '/document/d/' + id + '/export?format=txt' : '/presentation/d/' + id + '/export/txt';
     try {
       const r = await fetch(url, { credentials: 'include' });
       if (!r.ok) return null;
       let t = await r.text();
       if (/^\s*<(!doctype|html)/i.test(t)) return null; // bị chuyển sang trang đăng nhập / không có quyền xuất
-      const what = kind === 'spreadsheets' ? 'Bảng tính (trang tính đang mở, dạng CSV – mỗi dòng là 1 hàng, ô cách nhau bằng dấu phẩy)' : kind === 'document' ? 'Tài liệu (toàn bộ chữ)' : 'Bài trình chiếu (chữ của mọi trang)';
+      const what = kind === 'spreadsheets' ? 'Bảng tính – trang tính "' + (want || active || 'đang mở') + '" (dạng CSV: mỗi dòng là 1 hàng, ô cách nhau bằng dấu phẩy)'
+        + (tabs.length ? '\nCác trang tính trong file: ' + tabs.join(' | ') + ' (đọc trang khác: page_read {sheet: "tên"})' : '') : kind === 'document' ? 'Tài liệu (toàn bộ chữ)' : 'Bài trình chiếu (chữ của mọi trang)';
       if (t.length > max) t = t.slice(0, max) + '\n…(còn nữa, đã cắt ở ' + max + ' ký tự)';
       return 'Trang: ' + document.title + '\nURL: ' + location.href + '\n' + what + ':\n\n' + t;
     } catch { return null; }
   }
 
-  async function read(max = 20000) {
-    const g = await googleText(max); if (g) return g;
+  async function read(max = 20000, sheet = '') {
+    const g = await googleText(max, sheet); if (g) return g;
     const m = document.querySelector('main,article,[role=main]') || document.body;
     return ('Trang: ' + document.title + '\nURL: ' + location.href + '\n\n' + (m ? m.innerText : '')).slice(0, max);
   }
 
   // đọc HẾT trang: tự cuộn từ đầu tới cuối (Shopee / Taobao… chỉ tải mô tả, thông số, đánh giá khi cuộn tới),
   // gom chữ sau mỗi lần cuộn (bỏ dòng trùng), tối đa ~25 giây, xong trả trang về chỗ cũ
-  async function readAll(max = 40000) {
-    const g = await googleText(max); if (g) return g; // Google Sheets / Docs: không cần cuộn
+  async function readAll(max = 40000, sheet = '') {
+    const g = await googleText(max, sheet); if (g) return g; // Google Sheets / Docs: không cần cuộn
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const canScroll = (e) => { const st = getComputedStyle(e); return /(auto|scroll|overlay)/.test(st.overflowY) && e.scrollHeight > e.clientHeight + 50; };
     let box = document.scrollingElement || document.documentElement;
@@ -265,5 +270,5 @@
     return true;
   }
 
-  globalThis.__simiPage = { v: 4, snapshot, context, read, readAll, locate, jsClick, fill, focusRef, submitFrom, setOption, scroll, findText, cursor, captcha };
+  globalThis.__simiPage = { v: 5, snapshot, context, read, readAll, locate, jsClick, fill, focusRef, submitFrom, setOption, scroll, findText, cursor, captcha };
 })();
