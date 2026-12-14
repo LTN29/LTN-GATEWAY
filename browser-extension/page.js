@@ -2,7 +2,7 @@
 // Đọc trang thành văn bản gọn có mã [eN] cho từng nút / ô nhập, bấm, điền, cuộn, nhận biết captcha và ô nhạy cảm.
 // Được nạp lại mỗi lần cần (an toàn khi nạp nhiều lần).
 (() => {
-  if (globalThis.__simiPage && globalThis.__simiPage.v === 3) return;
+  if (globalThis.__simiPage && globalThis.__simiPage.v === 4) return;
   const clean = (t, n) => String(t || '').replace(/\s+/g, ' ').trim().slice(0, n);
   const vis = (el) => {
     const r = el.getBoundingClientRect(); if (r.width < 2 || r.height < 2) return false;
@@ -77,7 +77,9 @@
     const main = document.querySelector('main,article,[role=main]') || document.body;
     const text = clean(main ? main.innerText : '', full ? 8000 : 2500);
     const dlg = [...document.querySelectorAll('[role=dialog],dialog[open],[aria-modal=true]')].filter(vis).map((d) => 'Hộp thoại đang mở: ' + clean(d.innerText, 200));
+    const gdoc = location.hostname === 'docs.google.com' && /^\/(spreadsheets|document|presentation)\/d\//.test(location.pathname);
     const head = (captcha() ? '⚠ TRANG ĐANG HIỆN CAPTCHA / XÁC MINH NGƯỜI MÁY – dừng thao tác, báo người dùng tự xử lý.\n' : '')
+      + (gdoc ? 'ℹ Đây là Google Sheets / Docs / Slides: nội dung vẽ trên canvas nên không có ở đây – gọi page_read để lấy dữ liệu (bảng dạng CSV / chữ tài liệu).\n' : '')
       + 'Trang: ' + document.title + '\nURL: ' + location.href + '\nCuộn: ' + Math.round(scrollY) + '/' + Math.max(0, document.documentElement.scrollHeight - vh) + 'px\n'
       + (dlg.length ? dlg.join('\n') + '\n' : '') + (heads.length ? '\nTiêu đề:\n' + heads.join('\n') + '\n' : '');
     const body = '\nNội dung chính (rút gọn):\n' + text;
@@ -91,10 +93,33 @@
   function context(max = 1800) {
     const main = document.querySelector('main,article,[role=main]') || document.body;
     const sel = clean(getSelection ? String(getSelection()) : '', 1500);
-    return { title: document.title, url: location.href, selected: sel, text: clean(main ? main.innerText : '', max), captcha: captcha() };
+    const gdoc = location.hostname === 'docs.google.com' && /^\/(spreadsheets|document|presentation)\/d\//.test(location.pathname);
+    return { title: document.title, url: location.href, selected: sel, text: gdoc ? '(Google Sheets / Docs – nội dung không đọc được từ màn hình; gọi page_read để lấy dữ liệu)' : clean(main ? main.innerText : '', max), captcha: captcha() };
   }
 
-  function read(max = 20000) {
+  // Google Sheets / Docs / Slides vẽ nội dung lên canvas → innerText không có số liệu. Lấy bằng link xuất của chính Google
+  // (fetch cùng trang, dùng phiên đăng nhập sẵn có) – không mở tab mới, không tạo file.
+  async function googleText(max) {
+    if (location.hostname !== 'docs.google.com') return null;
+    const m = location.pathname.match(/^\/(spreadsheets|document|presentation)\/d\/([\w-]+)/);
+    if (!m) return null;
+    const [, kind, id] = m;
+    const gid = (location.hash.match(/gid=(\d+)/) || location.search.match(/gid=(\d+)/) || [])[1] || '0';
+    const url = kind === 'spreadsheets' ? '/spreadsheets/d/' + id + '/gviz/tq?tqx=out:csv&gid=' + gid
+      : kind === 'document' ? '/document/d/' + id + '/export?format=txt' : '/presentation/d/' + id + '/export/txt';
+    try {
+      const r = await fetch(url, { credentials: 'include' });
+      if (!r.ok) return null;
+      let t = await r.text();
+      if (/^\s*<(!doctype|html)/i.test(t)) return null; // bị chuyển sang trang đăng nhập / không có quyền xuất
+      const what = kind === 'spreadsheets' ? 'Bảng tính (trang tính đang mở, dạng CSV – mỗi dòng là 1 hàng, ô cách nhau bằng dấu phẩy)' : kind === 'document' ? 'Tài liệu (toàn bộ chữ)' : 'Bài trình chiếu (chữ của mọi trang)';
+      if (t.length > max) t = t.slice(0, max) + '\n…(còn nữa, đã cắt ở ' + max + ' ký tự)';
+      return 'Trang: ' + document.title + '\nURL: ' + location.href + '\n' + what + ':\n\n' + t;
+    } catch { return null; }
+  }
+
+  async function read(max = 20000) {
+    const g = await googleText(max); if (g) return g;
     const m = document.querySelector('main,article,[role=main]') || document.body;
     return ('Trang: ' + document.title + '\nURL: ' + location.href + '\n\n' + (m ? m.innerText : '')).slice(0, max);
   }
@@ -102,6 +127,7 @@
   // đọc HẾT trang: tự cuộn từ đầu tới cuối (Shopee / Taobao… chỉ tải mô tả, thông số, đánh giá khi cuộn tới),
   // gom chữ sau mỗi lần cuộn (bỏ dòng trùng), tối đa ~25 giây, xong trả trang về chỗ cũ
   async function readAll(max = 40000) {
+    const g = await googleText(max); if (g) return g; // Google Sheets / Docs: không cần cuộn
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const canScroll = (e) => { const st = getComputedStyle(e); return /(auto|scroll|overlay)/.test(st.overflowY) && e.scrollHeight > e.clientHeight + 50; };
     let box = document.scrollingElement || document.documentElement;
@@ -239,5 +265,5 @@
     return true;
   }
 
-  globalThis.__simiPage = { v: 3, snapshot, context, read, readAll, locate, jsClick, fill, focusRef, submitFrom, setOption, scroll, findText, cursor, captcha };
+  globalThis.__simiPage = { v: 4, snapshot, context, read, readAll, locate, jsClick, fill, focusRef, submitFrom, setOption, scroll, findText, cursor, captcha };
 })();

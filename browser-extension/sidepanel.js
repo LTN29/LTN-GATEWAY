@@ -251,6 +251,7 @@
       'Người dùng đã ra lệnh thì làm luôn tới khi xong, kể cả gửi form / nhắn shop / đặt hàng khi lệnh nói rõ. Bước KHÔNG có trong lệnh mà không hoàn tác được (thanh toán, chuyển tiền, xoá dữ liệu, gửi tin cho người khác) thì hỏi trước.',
       'Không gõ mật khẩu, mã OTP, số thẻ – nhờ người dùng tự nhập rồi làm tiếp. Gặp captcha / xác minh người máy / trang chặn: DỪNG và báo người dùng tự xử lý, không tìm cách vượt.',
       'Duyệt như người: mỗi lúc một trang, không mở hàng loạt tab; nghiên cứu nhiều sản phẩm thì đi lần lượt và ghi lại số liệu. Không tự bịa số liệu – chỉ dùng số thấy trên trang (giá, đã bán, đánh giá, shop, link).',
+      'Google Sheets / Docs / Slides: page_read trả thẳng dữ liệu (bảng dạng CSV, chữ của tài liệu) – không cần cuộn, chụp màn hình hay mở tab mới. Không mở tab mới chỉ để đọc trang đang xem.',
       'Được nhờ xem / tóm tắt / tổng hợp / đánh giá sản phẩm hay cả trang: gọi page_read {all:true} trước (tự cuộn hết trang, tải đủ mô tả, thông số, đánh giá) – KHÔNG trả lời chỉ dựa vào khối [Trang đang mở] vì đó chỉ là phần đầu trang, và không cuộn từng màn bằng scroll. Đánh giá nằm sau nút / tab ("Xem tất cả", "Đánh giá") thì bấm mở rồi page_read {all:true} lại.',
       'Câu trả lời cuối: ngắn gọn, có số liệu cụ thể, bảng khi so sánh nhiều mục, kèm link. Khi có 2–4 hướng làm tiếp rõ ràng, gọi suggest_replies.',
       'Skill SIMI (gọi load_skill khi việc khớp, rồi làm đúng quy trình): ' + S.skills.map((s) => s.name + (s.label && s.label !== s.name ? ' (' + s.label + ')' : '')).join(', ') + '.',
@@ -286,7 +287,11 @@
 
   // ---------- thu gọn (compact): lịch sử quá dài → nhờ model tóm tắt phần cũ, giữ nguyên ~10 tin gần nhất ----------
   async function compactIfNeeded(view) {
-    if (JSON.stringify(history()).length < COMPACT_AT) return;
+    // độ dài tính theo chữ; mỗi ảnh tính ~3.000 ký tự (dữ liệu ảnh base64 dài hàng trăm nghìn ký tự nhưng không phải chữ)
+    const size = history().reduce((n, m) => n + (typeof m.content === 'string' ? m.content.length
+      : Array.isArray(m.content) ? m.content.reduce((k, p) => k + (p.type === 'image_url' ? 3000 : String(p.text || '').length), 0) : 0)
+      + (m.tool_calls ? JSON.stringify(m.tool_calls).length : 0), 0);
+    if (size < COMPACT_AT) return;
     let cut = S.msgs.length - 10;
     while (cut > 0 && S.msgs[cut].role !== 'assistant') cut--; // cắt ngay trước 1 tin của SIMI → không tách lời gọi công cụ khỏi kết quả
     if (cut < 3) return;

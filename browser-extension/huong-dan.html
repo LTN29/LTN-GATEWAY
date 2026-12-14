@@ -72,6 +72,16 @@
   dt { font-weight: 600; }
   dd { margin: 4px 0 0; color: var(--sub); }
   footer { margin-top: 32px; color: var(--sub); font-size: 13px; }
+  /* thẻ chọn hệ điều hành: chỉ hiện phần của hệ đang chọn */
+  .os-tabs { display: flex; gap: 6px; padding: 4px; margin: 0 0 20px; background: var(--card); border: 1px solid var(--line); border-radius: 999px; width: fit-content; max-width: 100%; flex-wrap: wrap; }
+  .os-tabs button { font: inherit; font-size: 14px; font-weight: 600; border: 0; border-radius: 999px; padding: 7px 16px; background: none; color: var(--sub); cursor: pointer; }
+  .os-tabs button[aria-selected="true"] { background: var(--accent); color: #fff; }
+  .os-tabs small { align-self: center; padding: 0 10px 0 4px; color: var(--sub); font-size: 12px; }
+  body:not(.os-win) [data-os="win"], body:not(.os-mac) [data-os="mac"], body:not(.os-linux) [data-os="linux"] { display: none !important; }
+  .sub-steps { margin: 4px 0 12px; padding-left: 20px; }
+  .sub-steps li { margin: 4px 0; }
+  .alt { margin-top: 12px; padding: 12px 14px; border-radius: 12px; background: var(--soft); color: var(--sub); }
+  .alt b { color: var(--ink); }
   @media (max-width: 520px) { .body { margin-left: 0; } .side { grid-template-columns: 1fr 110px; } }
 </style>
 </head>
@@ -88,11 +98,18 @@
 
   <div class="note"><b>Cần có trước:</b> máy đã cài SIMI AI và đã bấm <b>Cập nhật SIMI</b> trong Văn Phòng AI (nút 🔌 Kết nối). Bước đó tải SIMI cho Chrome về máy và điền sẵn key của bạn.</div>
 
+  <div class="os-tabs" role="tablist" aria-label="Hệ điều hành">
+    <button role="tab" data-pick="win">Windows</button>
+    <button role="tab" data-pick="mac">Mac</button>
+    <button role="tab" data-pick="linux">Ubuntu</button>
+    <small id="osHint">Đã chọn sẵn theo máy bạn</small>
+  </div>
+
   <ol class="steps">
     <li>
       <div class="sh"><h2>Mở trang Extensions của Chrome</h2></div>
       <div class="body">
-        <p>Mở Chrome, dán dòng dưới vào thanh địa chỉ rồi bấm <kbd>Enter</kbd>. Hoặc bấm menu ⋮ → Extensions → Manage Extensions.</p>
+        <p>Mở Chrome, dán dòng dưới vào thanh địa chỉ rồi bấm <kbd data-os="win">Enter</kbd><kbd data-os="linux">Enter</kbd><kbd data-os="mac">Return</kbd>. Hoặc bấm menu ⋮ → Extensions → Manage Extensions.</p>
         <div class="copy"><code class="v">chrome://extensions</code><button class="cp" data-copy="chrome://extensions">Chép</button></div>
       </div>
     </li>
@@ -109,14 +126,41 @@
     <li>
       <div class="sh"><h2>Bấm Load unpacked và chọn thư mục SIMI</h2></div>
       <div class="body">
-        <p>Bấm nút <b>Load unpacked</b> (Tải tiện ích đã giải nén) vừa hiện ra bên trái.</p>
+        <p>Bấm nút <b>Load unpacked</b> (Tải tiện ích đã giải nén) vừa hiện ra bên trái. Một cửa sổ chọn thư mục mở ra.</p>
         <div class="shot" aria-hidden="true">
           <div class="pane"><span class="fake-btn hl">Load unpacked</span><span class="fake-btn">Pack extension</span><span class="fake-btn">Update</span></div>
         </div>
-        <p style="margin-top:12px">Cửa sổ chọn thư mục mở ra. Chép đường dẫn dưới, dán vào ô địa chỉ phía trên của cửa sổ, bấm <kbd>Enter</kbd>, rồi bấm <b>Select Folder</b>.</p>
+        <p style="margin-top:12px">Đường dẫn thư mục SIMI trên máy bạn:</p>
         <div class="copy"><code class="v" id="dir">%USERPROFILE%\.codex\browser-extension</code><button class="cp" data-copy-from="dir">Chép</button></div>
-        <p><b>Ubuntu:</b> cửa sổ chọn thư mục không có ô địa chỉ sẵn – bấm <kbd>Ctrl</kbd> + <kbd>L</kbd> để hiện ô, gõ <code>~/.codex/browser-extension</code> rồi <kbd>Enter</kbd>. Thư mục <code>.codex</code> bị ẩn: muốn bấm chuột đi từng thư mục thì bấm <kbd>Ctrl</kbd> + <kbd>H</kbd>.<br><b>Mac:</b> bấm <kbd>⌘</kbd> + <kbd>Shift</kbd> + <kbd>G</kbd>, gõ <code>~/.codex/browser-extension</code>.</p>
-        <p>Chọn đúng thư mục <b>browser-extension</b> (bên trong có file <code>manifest.json</code>), không chọn thư mục bên ngoài nó.</p>
+
+        <div data-os="win">
+          <ol class="sub-steps">
+            <li>Bấm vào <b>thanh địa chỉ</b> ở trên cùng cửa sổ chọn thư mục (hoặc bấm <kbd>Alt</kbd> + <kbd>D</kbd>).</li>
+            <li>Dán đường dẫn bằng <kbd>Ctrl</kbd> + <kbd>V</kbd> rồi bấm <kbd>Enter</kbd>.</li>
+            <li>Bấm nút <b>Select Folder</b> (Chọn thư mục).</li>
+          </ol>
+          <div class="alt"><b>Cách khác – kéo thả:</b> bấm <kbd>⊞ Win</kbd> + <kbd>R</kbd>, gõ <code>%USERPROFILE%\.codex</code> rồi <kbd>Enter</kbd>. Cửa sổ thư mục mở ra – kéo thư mục <b>browser-extension</b> thả vào trang chrome://extensions.</div>
+        </div>
+
+        <div data-os="mac">
+          <ol class="sub-steps">
+            <li>Bấm <kbd>⌘ Command</kbd> + <kbd>Shift</kbd> + <kbd>G</kbd> – hiện ô gõ đường dẫn.</li>
+            <li>Dán đường dẫn bằng <kbd>⌘ Command</kbd> + <kbd>V</kbd> rồi bấm <kbd>Return</kbd>.</li>
+            <li>Bấm nút <b>Select</b> (hoặc <b>Open</b>) ở góc dưới bên phải.</li>
+          </ol>
+          <div class="alt"><b>Thư mục .codex bị ẩn:</b> muốn bấm chuột đi từng thư mục thì bấm <kbd>⌘ Command</kbd> + <kbd>Shift</kbd> + <kbd>.</kbd> (dấu chấm) để hiện thư mục ẩn, rồi vào <b>.codex</b> → bấm một lần vào <b>browser-extension</b> → Select.<br><br><b>Cách khác – kéo thả:</b> mở Finder → menu <b>Go → Go to Folder…</b>, gõ <code>~/.codex</code> rồi <kbd>Return</kbd>. Kéo thư mục <b>browser-extension</b> thả vào trang chrome://extensions.</div>
+        </div>
+
+        <div data-os="linux">
+          <ol class="sub-steps">
+            <li>Bấm <kbd>Ctrl</kbd> + <kbd>L</kbd> – hiện ô gõ đường dẫn. <b>Đừng gõ vào ô có kính lúp</b>: đó là ô tìm kiếm, sẽ báo "No Results Found". Lỡ vào ô tìm kiếm thì bấm <kbd>Esc</kbd> rồi <kbd>Ctrl</kbd> + <kbd>L</kbd>.</li>
+            <li>Dán đường dẫn bằng <kbd>Ctrl</kbd> + <kbd>V</kbd> rồi bấm <kbd>Enter</kbd>.</li>
+            <li>Bấm nút <b>Select</b> (màu cam) ở góc trên bên phải.</li>
+          </ol>
+          <div class="alt"><b>Thư mục .codex bị ẩn:</b> muốn bấm chuột đi từng thư mục thì bấm <kbd>Ctrl</kbd> + <kbd>H</kbd> để hiện thư mục ẩn, rồi vào <b>.codex</b> → bấm một lần vào <b>browser-extension</b> → Select.<br><br><b>Cách khác – kéo thả:</b> mở Terminal, gõ <code>xdg-open ~/.codex</code> rồi <kbd>Enter</kbd>. Kéo thư mục <b>browser-extension</b> thả vào trang chrome://extensions.</div>
+        </div>
+
+        <p style="margin-top:12px">Chọn đúng thư mục <b>browser-extension</b> (bên trong có file <code>manifest.json</code>), không chọn thư mục bên ngoài nó.</p>
       </div>
     </li>
     <li>
@@ -129,7 +173,7 @@
     <li>
       <div class="sh"><h2>Ghim SIMI lên thanh công cụ</h2></div>
       <div class="body">
-        <p>Bấm biểu tượng mảnh ghép <span class="ico">🧩</span> cạnh thanh địa chỉ, tìm SIMI cho Chrome rồi bấm ghim 📌. Từ giờ mở SIMI bằng icon robot hoặc phím <kbd>Alt</kbd> + <kbd>S</kbd>.</p>
+        <p>Bấm biểu tượng mảnh ghép <span class="ico">🧩</span> cạnh thanh địa chỉ, tìm SIMI cho Chrome rồi bấm ghim 📌. Từ giờ mở SIMI bằng icon robot hoặc phím <span data-os="win"><kbd>Alt</kbd> + <kbd>S</kbd></span><span data-os="linux"><kbd>Alt</kbd> + <kbd>S</kbd></span><span data-os="mac"><kbd>⌥ Option</kbd> + <kbd>S</kbd></span>.</p>
         <div class="shot" aria-hidden="true">
           <div class="bar"><span class="dot"></span><span class="dot"></span><span class="url">shopee.vn/…</span><span class="ico hl" style="border-radius:6px"><img src="icon16.png" alt="" width="16" height="16"></span></div>
           <div class="side"><div class="page"><i></i><i></i><i></i></div><div class="sp"><b><img src="icon32.png" alt="">SIMI</b><span>Tìm 3 máy lọc nước dưới 5 triệu, so sánh giá</span></div></div>
@@ -140,8 +184,12 @@
 
   <h3>Gặp lỗi?</h3>
   <dl>
-    <div><dt>Không tìm thấy thư mục .codex\browser-extension</dt><dd>Máy chưa tải SIMI cho Chrome. Mở Văn Phòng AI → 🔌 Kết nối → Cập nhật SIMI, chờ xong rồi làm lại bước 3.</dd></div>
-    <div><dt>Chrome báo "Manifest file is missing or unreadable"</dt><dd>Bạn đang chọn thư mục bên ngoài. Chọn vào trong thư mục browser-extension rồi mới bấm Select Folder.</dd></div>
+    <div><dt>Không tìm thấy thư mục .codex/browser-extension</dt><dd>Máy chưa tải SIMI cho Chrome. Mở Văn Phòng AI → 🔌 Kết nối → Cập nhật SIMI, chờ xong rồi làm lại bước 3.<span data-os="mac"> Kiểm tra nhanh: mở Terminal, gõ <code>ls ~/.codex/browser-extension</code> – thấy danh sách file là đã có.</span><span data-os="linux"> Kiểm tra nhanh: mở Terminal, gõ <code>ls ~/.codex/browser-extension</code> – thấy danh sách file là đã có.</span></dd></div>
+    <div data-os="linux"><dt>Gõ đường dẫn mà báo "No Results Found"</dt><dd>Bạn đang gõ vào ô tìm kiếm (có kính lúp, dòng "Searching in Home"). Bấm <kbd>Esc</kbd> để tắt, rồi bấm <kbd>Ctrl</kbd> + <kbd>L</kbd> để mở đúng ô đường dẫn, dán lại.</dd></div>
+    <div data-os="linux"><dt>Bấm Ctrl + L không thấy gì</dt><dd>Bấm vào vùng danh sách thư mục trước (không bấm vào ô tìm kiếm), rồi gõ ký tự <code>/</code> – cửa sổ tự mở ô đường dẫn.</dd></div>
+    <div data-os="mac"><dt>Bấm ⌘ + Shift + G không thấy ô gõ</dt><dd>Bấm vào vùng danh sách file trong cửa sổ chọn thư mục trước, rồi bấm lại phím tắt. Hoặc dùng cách kéo thả ở bước 3.</dd></div>
+    <div data-os="win"><dt>Không thấy thanh địa chỉ trong cửa sổ chọn thư mục</dt><dd>Bấm <kbd>Alt</kbd> + <kbd>D</kbd> hoặc <kbd>Ctrl</kbd> + <kbd>L</kbd> – thanh địa chỉ sẽ thành ô gõ được. Hoặc dùng cách kéo thả ở bước 3.</dd></div>
+    <div><dt>Chrome báo "Manifest file is missing or unreadable"</dt><dd>Bạn đang chọn thư mục bên ngoài. Vào đúng thư mục browser-extension (có file manifest.json) rồi mới bấm chọn.</dd></div>
     <div><dt>Khung SIMI báo chưa có key</dt><dd>Chạy Cập nhật SIMI trong Văn Phòng AI, rồi bấm nút tải lại ↻ trên thẻ SIMI ở trang chrome://extensions. Hoặc bấm Details → Extension options và dán key.</dd></div>
     <div><dt>Lỡ bấm Remove</dt><dd>Không sao, làm lại từ bước 3 là được. Key vẫn còn trong thư mục, không phải nhập lại.</dd></div>
     <div><dt>Có cần cài lại khi có bản mới?</dt><dd>Không. SIMI cho Chrome tự cập nhật cùng SIMI. Chỉ cần đừng xoá hay di chuyển thư mục browser-extension.</dd></div>
@@ -150,19 +198,32 @@
   <footer>SIMI không gõ mật khẩu, mã OTP hay số thẻ thay bạn. Bước thanh toán, chuyển tiền hay xoá dữ liệu mà lệnh không nói rõ thì SIMI hỏi bạn trước.</footer>
 </main>
 <script>
-  // mở từ chính thư mục trên máy (file://) thì hiện đúng đường dẫn thật của máy này
+  // chọn thẻ hệ điều hành + đường dẫn thật của máy (mở trang từ chính thư mục trên máy thì biết chắc đường dẫn)
+  const DIR = { win: '%USERPROFILE%\\.codex\\browser-extension', mac: '~/.codex/browser-extension', linux: '~/.codex/browser-extension' };
+  let real = '';
+  let os = 'win';
   try {
-    if (location.protocol !== 'file:' && !/Windows/i.test(navigator.userAgent)) document.getElementById('dir').textContent = '~/.codex/browser-extension';
+    const ua = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || navigator.userAgent || '';
+    os = /mac/i.test(ua) ? 'mac' : /linux|x11|cros/i.test(ua) ? 'linux' : 'win';
     if (location.protocol === 'file:') {
       const p = decodeURIComponent(location.pathname).replace(/^\/([A-Za-z]:)/, '$1').replace(/\/[^/]*$/, '');
-      document.getElementById('dir').textContent = /^[A-Za-z]:/.test(p) ? p.replace(/\//g, '\\') : p;
+      if (/^[A-Za-z]:/.test(p)) { real = p.replace(/\//g, '\\'); os = 'win'; }
+      else { real = p; if (/^\/Users\//.test(p)) os = 'mac'; else if (/^\/home\//.test(p)) os = 'linux'; }
     }
-  } catch (e) { /* giữ đường dẫn mặc định */ }
+  } catch (e) { /* giữ mặc định */ }
+  function pick(o, auto) {
+    document.body.classList.remove('os-win', 'os-mac', 'os-linux'); document.body.classList.add('os-' + o);
+    for (const b of document.querySelectorAll('.os-tabs button')) b.setAttribute('aria-selected', String(b.dataset.pick === o));
+    document.getElementById('dir').textContent = real && o === os ? real : DIR[o];
+    document.getElementById('osHint').hidden = !auto;
+  }
+  for (const b of document.querySelectorAll('.os-tabs button')) b.addEventListener('click', () => pick(b.dataset.pick, false));
+  pick(os, true);
   for (const b of document.querySelectorAll('button.cp')) {
     b.addEventListener('click', async () => {
       const text = b.dataset.copy || document.getElementById(b.dataset.copyFrom).textContent;
       try { await navigator.clipboard.writeText(text); b.textContent = 'Đã chép'; b.classList.add('done'); }
-      catch (e) { const r = document.createRange(); r.selectNodeContents(b.previousElementSibling); const s = getSelection(); s.removeAllRanges(); s.addRange(r); b.textContent = 'Bấm Ctrl + C'; }
+      catch (e) { const r = document.createRange(); r.selectNodeContents(b.previousElementSibling); const s = getSelection(); s.removeAllRanges(); s.addRange(r); b.textContent = document.body.classList.contains('os-mac') ? 'Bấm ⌘ + C' : 'Bấm Ctrl + C'; }
       setTimeout(() => { b.textContent = 'Chép'; b.classList.remove('done'); }, 1800);
     });
   }

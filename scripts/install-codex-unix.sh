@@ -975,11 +975,21 @@ install_browser_bridge() {
   chmod 600 "${extension_root}/bridge-config.js"
   # SIMI cho Chrome: cau hinh rieng cua may (Gateway, key team, ma may) – khong nam trong bo tu cap nhat
   if [ -f "${extension_root}/sidepanel.html" ] && [ -n "${TEAM_API_KEY:-}" ]; then
+    simi_chrome_first=0
+    [ -f "${extension_root}/simi-config.js" ] || simi_chrome_first=1
     printf 'self.SIMI_CONFIG = { gateway: "%s", key: "%s", clientId: "%s" };\n' "$(escape_toml "${GATEWAY_BASE_URL}")" "$(escape_toml "${TEAM_API_KEY}")" "$(escape_toml "$(get_or_create_client_id 2>/dev/null || true)")" > "${extension_root}/simi-config.js"
     chmod 600 "${extension_root}/simi-config.js"
     echo "  SIMI cho Chrome: ${extension_root}"
     echo "    Nap 1 lan (da nap thi bo qua): Chrome -> chrome://extensions -> bat Developer mode -> Load unpacked -> chon thu muc tren."
     echo "    Huong dan co hinh: ${extension_root}/huong-dan.html"
+    # lan dau may co SIMI cho Chrome: mo luon trang huong dan (Mac: open, Ubuntu: xdg-open khi co man hinh). Tat: SIMI_NO_OPEN_GUIDE=1
+    if [ "${simi_chrome_first}" = "1" ] && [ "${SIMI_NO_OPEN_GUIDE:-}" != "1" ] && [ -f "${extension_root}/huong-dan.html" ]; then
+      if [ "$(uname -s)" = "Darwin" ]; then
+        open "${extension_root}/huong-dan.html" >/dev/null 2>&1 || true
+      elif command -v xdg-open >/dev/null 2>&1 && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+        (xdg-open "${extension_root}/huong-dan.html" >/dev/null 2>&1 &) || true
+      fi
+    fi
   fi
 
 cat > "${BIN_DIR}/ltn-browser-bridge" <<EOF
