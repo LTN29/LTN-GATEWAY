@@ -251,6 +251,7 @@
       'Người dùng đã ra lệnh thì làm luôn tới khi xong, kể cả gửi form / nhắn shop / đặt hàng khi lệnh nói rõ. Bước KHÔNG có trong lệnh mà không hoàn tác được (thanh toán, chuyển tiền, xoá dữ liệu, gửi tin cho người khác) thì hỏi trước.',
       'Không gõ mật khẩu, mã OTP, số thẻ – nhờ người dùng tự nhập rồi làm tiếp. Gặp captcha / xác minh người máy / trang chặn: DỪNG và báo người dùng tự xử lý, không tìm cách vượt.',
       'Duyệt như người: mỗi lúc một trang, không mở hàng loạt tab; nghiên cứu nhiều sản phẩm thì đi lần lượt và ghi lại số liệu. Không tự bịa số liệu – chỉ dùng số thấy trên trang (giá, đã bán, đánh giá, shop, link).',
+      'Được nhờ xem / tóm tắt / tổng hợp / đánh giá sản phẩm hay cả trang: gọi page_read {all:true} trước (tự cuộn hết trang, tải đủ mô tả, thông số, đánh giá) – KHÔNG trả lời chỉ dựa vào khối [Trang đang mở] vì đó chỉ là phần đầu trang, và không cuộn từng màn bằng scroll. Đánh giá nằm sau nút / tab ("Xem tất cả", "Đánh giá") thì bấm mở rồi page_read {all:true} lại.',
       'Câu trả lời cuối: ngắn gọn, có số liệu cụ thể, bảng khi so sánh nhiều mục, kèm link. Khi có 2–4 hướng làm tiếp rõ ràng, gọi suggest_replies.',
       'Skill SIMI (gọi load_skill khi việc khớp, rồi làm đúng quy trình): ' + S.skills.map((s) => s.name + (s.label && s.label !== s.name ? ' (' + s.label + ')' : '')).join(', ') + '.',
     ].join('\n');

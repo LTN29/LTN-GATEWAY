@@ -2,7 +2,7 @@
 // Đọc trang thành văn bản gọn có mã [eN] cho từng nút / ô nhập, bấm, điền, cuộn, nhận biết captcha và ô nhạy cảm.
 // Được nạp lại mỗi lần cần (an toàn khi nạp nhiều lần).
 (() => {
-  if (globalThis.__simiPage && globalThis.__simiPage.v === 2) return;
+  if (globalThis.__simiPage && globalThis.__simiPage.v === 3) return;
   const clean = (t, n) => String(t || '').replace(/\s+/g, ' ').trim().slice(0, n);
   const vis = (el) => {
     const r = el.getBoundingClientRect(); if (r.width < 2 || r.height < 2) return false;
@@ -97,6 +97,42 @@
   function read(max = 20000) {
     const m = document.querySelector('main,article,[role=main]') || document.body;
     return ('Trang: ' + document.title + '\nURL: ' + location.href + '\n\n' + (m ? m.innerText : '')).slice(0, max);
+  }
+
+  // đọc HẾT trang: tự cuộn từ đầu tới cuối (Shopee / Taobao… chỉ tải mô tả, thông số, đánh giá khi cuộn tới),
+  // gom chữ sau mỗi lần cuộn (bỏ dòng trùng), tối đa ~25 giây, xong trả trang về chỗ cũ
+  async function readAll(max = 40000) {
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const canScroll = (e) => { const st = getComputedStyle(e); return /(auto|scroll|overlay)/.test(st.overflowY) && e.scrollHeight > e.clientHeight + 50; };
+    let box = document.scrollingElement || document.documentElement;
+    if (box.scrollHeight <= innerHeight + 50) { // trang cuộn trong 1 khung con (web app) → chọn khung cuộn lớn nhất
+      let best = null, area = 0;
+      for (const e of document.querySelectorAll('div,main,section,article')) { if (!canScroll(e)) continue; const r = e.getBoundingClientRect(); const a = r.width * r.height; if (a > area) { area = a; best = e; } }
+      if (best) box = best;
+    }
+    const view = box === document.scrollingElement || box === document.documentElement ? innerHeight : box.clientHeight;
+    const start = box.scrollTop; const seen = new Set(); const lines = [];
+    const grab = () => { for (const l of (document.body ? document.body.innerText : '').split('\n')) { const t = l.trim(); if (t.length > 1 && !seen.has(t)) { seen.add(t); lines.push(t); } } };
+    box.scrollTop = 0; await sleep(250); grab();
+    const t0 = Date.now(); let steps = 0; let stuck = 0;
+    while (Date.now() - t0 < 25000 && steps < 90) {
+      const before = box.scrollTop;
+      box.scrollTop = before + view * 0.9; window.dispatchEvent(new Event('scroll'));
+      await sleep(320); grab(); steps++;
+      if (Math.abs(box.scrollTop - before) < 2) { // chạm đáy: chờ trang tải thêm 1 nhịp, vẫn không cuộn được nữa thì xong
+        await sleep(800); grab();
+        if (Math.abs(box.scrollTop - before) < 2 && box.scrollTop + view >= box.scrollHeight - 4 && ++stuck >= 2) break;
+      } else stuck = 0;
+    }
+    const secs = Math.round((Date.now() - t0) / 1000);
+    box.scrollTop = start;
+    const alts = [...new Set([...document.images].filter((i) => i.naturalWidth > 200 && (i.alt || '').trim().length > 3).map((i) => clean(i.alt, 120)))].slice(0, 30);
+    const done = Date.now() - t0 < 25000 && steps < 90;
+    let text = lines.join('\n');
+    if (text.length > max) text = text.slice(0, max) + '\n…(còn nữa, đã cắt ở ' + max + ' ký tự)';
+    return 'Trang: ' + document.title + '\nURL: ' + location.href + '\nĐã tự cuộn ' + steps + ' lần trong ' + secs + ' giây' + (done ? ' – đã tới cuối trang.' : ' – trang rất dài / tải vô tận, mới đọc tới đây.')
+      + '\nLưu ý: mô tả sản phẩm dạng ẢNH thì không có chữ ở đây – cần xem thì cuộn tới đó rồi gọi screenshot.\n\nNội dung toàn trang:\n' + text
+      + (alts.length ? '\n\nẢnh có chú thích:\n' + alts.join('\n') : '');
   }
 
   // tìm phần tử theo mã, cuộn vào giữa màn hình, trả toạ độ tâm (để bấm bằng chuột thật)
@@ -203,5 +239,5 @@
     return true;
   }
 
-  globalThis.__simiPage = { v: 2, snapshot, context, read, locate, jsClick, fill, focusRef, submitFrom, setOption, scroll, findText, cursor, captcha };
+  globalThis.__simiPage = { v: 3, snapshot, context, read, readAll, locate, jsClick, fill, focusRef, submitFrom, setOption, scroll, findText, cursor, captcha };
 })();
