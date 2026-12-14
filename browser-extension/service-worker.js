@@ -55,7 +55,7 @@ async function safePoll() {
 
 function schedule() {
   chrome.alarms.create('simi-browser-bridge-poll', { periodInMinutes: 0.5 });
-  chrome.alarms.create('simi-self-update', { periodInMinutes: 30 });
+  chrome.alarms.create('simi-self-update', { periodInMinutes: 5 }); // bộ cập nhật SIMI vừa tải bản mới → tối đa 5 phút là chạy bản mới
 }
 chrome.runtime.onInstalled.addListener((d) => {
   schedule();

@@ -405,8 +405,10 @@
         view.typing(false);
         const realWork = res.calls.some((c) => c.function.name !== 'suggest_replies');
         const said1 = (res.content || '').trim();
-        if (said1 && realWork) { view.note(said1); view.text(said); } // lời dẫn giữa chừng ("Em mở trang…") → danh sách bước
-        else if (said1) said = said ? said + '\n\n' + said1 : said1;
+        // chỉ câu dẫn ngắn giữa chừng ("Em mở trang…") mới vào danh sách bước; đoạn dài / có gạch đầu dòng, bảng = câu trả lời → luôn hiện ngoài
+        const narration = realWork && said1.length < 400 && !/\n\s*([-*•|#]|\d+[.)])/.test(said1);
+        if (said1 && narration) { view.note(said1); view.text(said); }
+        else if (said1) { said = said ? said + '\n\n' + said1 : said1; view.text(said); }
         const msg = { role: 'assistant', content: res.content || null };
         if (res.calls.length) msg.tool_calls = res.calls;
         S.msgs.push(msg);
@@ -430,6 +432,9 @@
         if (res.calls.every((c) => c.function.name === 'suggest_replies')) break; // trả lời xong, chỉ kèm gợi ý
         if (step === MAX_STEPS - 1) { view.error('SIMI đã làm ' + MAX_STEPS + ' bước cho lệnh này và tạm dừng để anh/chị xem lại.'); view.suggest(['Làm tiếp']); }
       }
+      // xong mà phần trả lời vẫn trống → đưa đoạn SIMI viết cuối cùng (đang nằm trong danh sách bước) ra ngoài
+      const notes = view.v.notes || [];
+      if (!said.trim() && notes.length) view.text(notes[notes.length - 1][1]);
     } catch (e) {
       view.typing(false);
       if (S.stopped || e.name === 'AbortError' || e.message === 'stopped') view.step('Đã dừng theo lệnh', false).done();
@@ -587,5 +592,8 @@
     }
     if (ch.simiConfig) { LB.stop = false; lobbyDisconnect(); lobbyConnect(); }
   });
+  // mở khung SIMI: thư mục trên máy đã có bản mới (Cập nhật SIMI vừa tải) → nạp lại ngay, khỏi vào chrome://extensions bấm ↻
+  fetch(chrome.runtime.getURL('manifest.json') + '?t=' + Date.now(), { cache: 'no-store' }).then((r) => r.json())
+    .then((m) => { if (m.version && m.version !== chrome.runtime.getManifest().version) chrome.runtime.reload(); }).catch(() => {});
   refreshTab(); restore(); loadModels(); loadSkills(); input.focus();
 })();
