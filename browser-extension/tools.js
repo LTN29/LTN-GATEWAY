@@ -80,6 +80,7 @@
   const REF = { type: 'string', description: 'Mã phần tử dạng e12 lấy từ page_snapshot' };
   const DEFS = [
     fn('page_snapshot', 'Đọc tab đang điều khiển: tiêu đề, URL, các nút / ô nhập / link kèm mã [eN], và nội dung chính. Gọi trước khi bấm / gõ, và gọi lại sau mỗi lần trang đổi.', { full: { type: 'boolean', description: 'true = lấy nhiều phần tử và nội dung hơn' } }),
+    fn('read_url', 'Xem chi tiết 1 link (trang sản phẩm, bài viết) trong tab chạy ngầm: tự mở, cuộn đọc hết (chữ + link), rồi đóng – 1 bước, không đụng tab người dùng đang xem. Dùng khi nghiên cứu / so sánh nhiều sản phẩm: đọc trang danh sách để lấy link rồi read_url từng link.', { url: { type: 'string', description: 'Link cần xem (lấy từ phần "Link trên trang")' } }, ['url']),
     fn('page_read', 'Đọc chữ của tab (bài viết, mô tả sản phẩm, bảng giá…). all=true: tự cuộn HẾT trang từ đầu tới cuối (1 bước, tối đa ~25 giây) để trang tải đủ mô tả, thông số, đánh giá rồi đọc tất cả – dùng khi cần xem / tổng hợp / đánh giá cả trang hoặc sản phẩm, thay vì cuộn từng màn.', { all: { type: 'boolean', description: 'true = tự cuộn hết trang rồi đọc (nên dùng cho trang sản phẩm, bài dài)' }, sheet: { type: 'string', description: 'Google Sheets: tên trang tính cần đọc (không cần bấm sang); bỏ trống = trang đang mở' }, max: { type: 'integer', description: 'Số ký tự tối đa, mặc định 20000 (all: 40000)' } }),
     fn('find_text', 'Tìm các dòng chữ trên trang có chứa từ khoá.', { text: { type: 'string' } }, ['text']),
     fn('click', 'Bấm vào phần tử theo mã [eN].', { ref: REF }, ['ref']),
@@ -98,7 +99,7 @@
     fn('suggest_replies', 'Hiện 2–4 nút gợi ý câu trả lời tiếp theo cho người dùng bấm (mỗi gợi ý ngắn, viết như lời người dùng nói).', { options: { type: 'array', items: { type: 'string' }, minItems: 2, maxItems: 4 } }, ['options']),
   ];
   const LABEL = {
-    page_snapshot: 'Đọc trang', page_read: 'Đọc nội dung', find_text: 'Tìm chữ', click: 'Bấm', type: 'Điền', select_option: 'Chọn', press_key: 'Bấm phím',
+    read_url: 'Xem chi tiết', page_snapshot: 'Đọc trang', page_read: 'Đọc nội dung', find_text: 'Tìm chữ', click: 'Bấm', type: 'Điền', select_option: 'Chọn', press_key: 'Bấm phím',
     scroll: 'Cuộn', navigate: 'Mở trang', go_back: 'Quay lại', new_tab: 'Mở tab mới', list_tabs: 'Xem các tab', switch_tab: 'Chuyển tab', wait: 'Chờ',
     screenshot: 'Chụp màn hình', load_skill: 'Nạp skill', suggest_replies: 'Gợi ý',
   };
@@ -106,7 +107,7 @@
   // ctx: { tabId (tab đang điều khiển, có thể đổi), setTab(id), loadSkill(name), suggest(options) }
   async function run(ctx, name, args = {}) {
     const tabId = ctx.tabId;
-    const needTab = !['list_tabs', 'switch_tab', 'new_tab', 'load_skill', 'suggest_replies', 'wait'].includes(name);
+    const needTab = !['list_tabs', 'switch_tab', 'new_tab', 'read_url', 'load_skill', 'suggest_replies', 'wait'].includes(name);
     if (needTab) {
       const tab = await chrome.tabs.get(tabId).catch(() => null);
       if (!tab) return 'Tab đang điều khiển đã đóng – gọi list_tabs rồi switch_tab, hoặc new_tab.';
@@ -150,6 +151,17 @@
       case 'scroll': { const r = await inPage(tabId, 'scroll', args.ref || null, args.direction || 'down', 0.8); return r.error || 'Đã cuộn ' + r.moved + 'px (vị trí ' + r.pos + '/' + r.max + ').'; }
       case 'navigate': { await pace(); await chrome.tabs.update(tabId, { url: normUrl(args.url) }); await waitLoad(tabId); const t = await chrome.tabs.get(tabId); return 'Đã mở: ' + t.title + ' (' + t.url + '). Gọi page_snapshot để đọc.'; }
       case 'go_back': { await pace(); await chrome.tabs.goBack(tabId).catch(() => {}); await waitLoad(tabId, 10000); const t = await chrome.tabs.get(tabId); return 'Đã quay lại: ' + t.title + ' (' + t.url + ').'; }
+      case 'read_url': {
+        const url = normUrl(args.url); if (!okUrl(url)) return 'Link không hợp lệ: ' + args.url;
+        await pace();
+        const t = await chrome.tabs.create({ url, active: false });
+        try {
+          await waitLoad(t.id, 25000);
+          const info = await chrome.tabs.get(t.id).catch(() => null);
+          if (!info || !okUrl(info.url)) return 'Không mở được ' + url;
+          return await inPage(t.id, 'readAll', 30000, '');
+        } finally { chrome.tabs.remove(t.id).catch(() => {}); }
+      }
       case 'new_tab': { await pace(); const t = await chrome.tabs.create({ url: normUrl(args.url), active: true }); ctx.setTab(t.id); await waitLoad(t.id); const t2 = await chrome.tabs.get(t.id); return 'Đã mở tab mới [' + t.id + ']: ' + t2.title + ' (' + t2.url + '). Đang điều khiển tab này.'; }
       case 'list_tabs': { const tabs = await chrome.tabs.query({ currentWindow: true }); return tabs.map((t) => '[' + t.id + ']' + (t.id === tabId ? ' (đang điều khiển)' : '') + (t.active ? ' (đang xem)' : '') + ' ' + (t.title || '') + ' – ' + (t.url || '')).join('\n'); }
       case 'switch_tab': { const t = await chrome.tabs.get(Number(args.tab_id)).catch(() => null); if (!t) return 'Không có tab ' + args.tab_id; await chrome.tabs.update(t.id, { active: true }); ctx.setTab(t.id); return 'Đang điều khiển tab [' + t.id + ']: ' + t.title + ' (' + t.url + ').'; }
@@ -173,6 +185,7 @@
     if (name === 'page_read' && args.all) return 'Đọc hết trang (tự cuộn từ đầu tới cuối)';
     if (name === 'click' || name === 'select_option') return l + ' [' + (args.ref || '') + ']';
     if (name === 'type') return l + ' "' + String(args.text || '').slice(0, 40) + '"';
+    if (name === 'read_url') return l + ' ' + String(args.url || '').replace(/^https?:\/\/(www\.)?/, '').slice(0, 48);
     if (name === 'navigate' || name === 'new_tab') return l + ' ' + String(args.url || '').replace(/^https?:\/\//, '').slice(0, 48);
     if (name === 'press_key') return l + ' ' + (args.key || '');
     if (name === 'find_text') return l + ' "' + String(args.text || '').slice(0, 30) + '"';

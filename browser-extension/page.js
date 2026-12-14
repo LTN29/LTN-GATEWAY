@@ -2,7 +2,7 @@
 // Đọc trang thành văn bản gọn có mã [eN] cho từng nút / ô nhập, bấm, điền, cuộn, nhận biết captcha và ô nhạy cảm.
 // Được nạp lại mỗi lần cần (an toàn khi nạp nhiều lần).
 (() => {
-  if (globalThis.__simiPage && globalThis.__simiPage.v === 5) return;
+  if (globalThis.__simiPage && globalThis.__simiPage.v === 6) return;
   const clean = (t, n) => String(t || '').replace(/\s+/g, ' ').trim().slice(0, n);
   const vis = (el) => {
     const r = el.getBoundingClientRect(); if (r.width < 2 || r.height < 2) return false;
@@ -143,7 +143,27 @@
     }
     const view = box === document.scrollingElement || box === document.documentElement ? innerHeight : box.clientHeight;
     const start = box.scrollTop; const seen = new Set(); const lines = [];
-    const grab = () => { for (const l of (document.body ? document.body.innerText : '').split('\n')) { const t = l.trim(); if (t.length > 1 && !seen.has(t)) { seen.add(t); lines.push(t); } } };
+    const links = new Map();
+    // link rút gọn: Taobao / Tmall chỉ giữ mã sản phẩm, Shopee / Lazada bỏ tham số theo dõi
+    const tidy = (href) => {
+      try {
+        const u = new URL(href, location.href);
+        if (!/^https?:$/.test(u.protocol)) return '';
+        if (/(^|\.)(taobao|tmall)\.com$/.test(u.hostname) && u.searchParams.get('id')) return u.origin + u.pathname + '?id=' + u.searchParams.get('id');
+        if (/(^|\.)(shopee|lazada|tiki)\./.test(u.hostname)) return u.origin + u.pathname;
+        u.hash = ''; return u.href.slice(0, 220);
+      } catch { return ''; }
+    };
+    const grabLinks = () => {
+      for (const a of document.querySelectorAll('a[href]')) {
+        if (links.size >= 200 || a.closest('nav,header,footer,[role=navigation]')) continue;
+        const text = clean(a.innerText || a.getAttribute('title') || a.getAttribute('aria-label') || (a.querySelector('img[alt]') || {}).alt || '', 110);
+        if (text.length < 6) continue;
+        const h = tidy(a.getAttribute('href')); if (!h || h === location.href || links.has(h)) continue;
+        links.set(h, text);
+      }
+    };
+    const grab = () => { grabLinks(); for (const l of (document.body ? document.body.innerText : '').split('\n')) { const t = l.trim(); if (t.length > 1 && !seen.has(t)) { seen.add(t); lines.push(t); } } };
     box.scrollTop = 0; await sleep(250); grab();
     const t0 = Date.now(); let steps = 0; let stuck = 0;
     while (Date.now() - t0 < 25000 && steps < 90) {
@@ -160,10 +180,15 @@
     const alts = [...new Set([...document.images].filter((i) => i.naturalWidth > 200 && (i.alt || '').trim().length > 3).map((i) => clean(i.alt, 120)))].slice(0, 30);
     const done = Date.now() - t0 < 25000 && steps < 90;
     let text = lines.join('\n');
-    if (text.length > max) text = text.slice(0, max) + '\n…(còn nữa, đã cắt ở ' + max + ' ký tự)';
+    let linkText = [...links].map(([h, t]) => '- ' + t + ' → ' + h).join('\n');
+    if (linkText.length > 16000) linkText = linkText.slice(0, 16000) + '\n…(còn nữa)';
+    const room = Math.max(8000, max - linkText.length);
+    if (text.length > room) text = text.slice(0, room) + '\n…(còn nữa, đã cắt ở ' + room + ' ký tự)';
     return 'Trang: ' + document.title + '\nURL: ' + location.href + '\nĐã tự cuộn ' + steps + ' lần trong ' + secs + ' giây' + (done ? ' – đã tới cuối trang.' : ' – trang rất dài / tải vô tận, mới đọc tới đây.')
       + '\nLưu ý: mô tả sản phẩm dạng ẢNH thì không có chữ ở đây – cần xem thì cuộn tới đó rồi gọi screenshot.\n\nNội dung toàn trang:\n' + text
-      + (alts.length ? '\n\nẢnh có chú thích:\n' + alts.join('\n') : '');
+      + (alts.length ? '\n\nẢnh có chú thích:\n' + alts.join('\n') : '')
+      + (links.size ? '\n\nLink trên trang (sản phẩm / bài viết – dùng read_url để xem chi tiết từng link):\n' + linkText : '')
+      + (captcha() ? '\n\n⚠ TRANG ĐANG HIỆN CAPTCHA / XÁC MINH NGƯỜI MÁY – dừng, báo người dùng tự xử lý.' : '');
   }
 
   // tìm phần tử theo mã, cuộn vào giữa màn hình, trả toạ độ tâm (để bấm bằng chuột thật)
@@ -270,5 +295,5 @@
     return true;
   }
 
-  globalThis.__simiPage = { v: 5, snapshot, context, read, readAll, locate, jsClick, fill, focusRef, submitFrom, setOption, scroll, findText, cursor, captcha };
+  globalThis.__simiPage = { v: 6, snapshot, context, read, readAll, locate, jsClick, fill, focusRef, submitFrom, setOption, scroll, findText, cursor, captcha };
 })();

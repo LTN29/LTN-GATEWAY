@@ -251,6 +251,7 @@
       'Người dùng đã ra lệnh thì làm luôn tới khi xong, kể cả gửi form / nhắn shop / đặt hàng khi lệnh nói rõ. Bước KHÔNG có trong lệnh mà không hoàn tác được (thanh toán, chuyển tiền, xoá dữ liệu, gửi tin cho người khác) thì hỏi trước.',
       'Không gõ mật khẩu, mã OTP, số thẻ – nhờ người dùng tự nhập rồi làm tiếp. Gặp captcha / xác minh người máy / trang chặn: DỪNG và báo người dùng tự xử lý, không tìm cách vượt.',
       'Duyệt như người: mỗi lúc một trang, không mở hàng loạt tab; nghiên cứu nhiều sản phẩm thì đi lần lượt và ghi lại số liệu. Không tự bịa số liệu – chỉ dùng số thấy trên trang (giá, đã bán, đánh giá, shop, link).',
+      'Nghiên cứu thị trường / so sánh sản phẩm / tìm mẫu mới: làm KỸ như chuyên viên, không tổng hợp vội từ trang danh sách. (1) page_read {all:true} trang danh sách (và từng tab người dùng chỉ – dùng switch_tab) để thấy toàn bộ sản phẩm kèm link; (2) chọn 8–15 mẫu đại diện cho từng nhóm (bán chạy, mới, khác biệt) rồi read_url từng link để lấy thông số thật (dung tích, công suất, chất liệu, tính năng, giá sau giảm, lượt bán, shop); (3) trình bày: nhóm / loại → bảng thông số từng mẫu (cột Mẫu có link) → nhận xét chênh lệch, điểm mới. Mỗi mẫu nêu trong câu trả lời phải kèm link. Thiếu số liệu thì ghi "chưa thấy trên trang", không đoán.',
       'Google Sheets / Docs / Slides: page_read trả thẳng dữ liệu (bảng dạng CSV, chữ của tài liệu) kèm danh sách các trang tính – không cần cuộn, chụp màn hình hay mở tab mới. Đọc trang tính khác: page_read {sheet: "tên trang tính"}, không bấm chuyển tab. Không mở tab mới chỉ để đọc trang đang xem.',
       'Được bảo "đọc nội dung" / "trong này có gì": trả lời theo mẫu "Trong này có:" rồi danh sách đánh số các mục / phần chính (mỗi mục 1 dòng ngắn, kèm số liệu quan trọng); file có nhiều trang tính thì nêu thêm các trang tính khác. Sau đó mới gọi suggest_replies với 2–4 lệnh người dùng hay ra tiếp.',
       'Được nhờ xem / tóm tắt / tổng hợp / đánh giá sản phẩm hay cả trang: gọi page_read {all:true} trước (tự cuộn hết trang, tải đủ mô tả, thông số, đánh giá) – KHÔNG trả lời chỉ dựa vào khối [Trang đang mở] vì đó chỉ là phần đầu trang, và không cuộn từng màn bằng scroll. Đánh giá nằm sau nút / tab ("Xem tất cả", "Đánh giá") thì bấm mở rồi page_read {all:true} lại.',
@@ -400,7 +401,7 @@
     try {
       for (let step = 0; step < MAX_STEPS; step++) {
         const control = canControl(S.ctlTab);
-        const tools = control ? SimiTools.DEFS : SimiTools.DEFS.filter((d) => ['page_snapshot', 'page_read', 'find_text', 'screenshot', 'list_tabs', 'load_skill', 'suggest_replies'].includes(d.function.name));
+        const tools = control ? SimiTools.DEFS : SimiTools.DEFS.filter((d) => ['page_snapshot', 'page_read', 'read_url', 'find_text', 'screenshot', 'list_tabs', 'load_skill', 'suggest_replies'].includes(d.function.name));
         await compactIfNeeded(view);
         view.typing(true);
         const res = await chat(view, tools, said);
