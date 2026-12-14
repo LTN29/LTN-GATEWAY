@@ -189,3 +189,4 @@ textarea::placeholder { color: var(--meta); }
 .tobottom[hidden] { display: none; }
 /* kéo ảnh vào khung: viền xanh báo thả được */
 body.dropping::after { content: "Thả ảnh vào đây để gửi kèm"; position: fixed; inset: 8px; z-index: 20; display: grid; place-items: center; border: 2px dashed var(--accent); border-radius: 16px; background: color-mix(in srgb, var(--bg) 86%, transparent); color: var(--text); font-size: 15px; font-weight: 600; pointer-events: none; }
+.steps li.note { display: block; list-style: none; margin-left: -14px; color: var(--meta); font-style: italic; }

@@ -3,7 +3,10 @@
 /* global chrome, SimiTools */
 (() => {
   const $ = (s) => document.querySelector(s);
-  const MAX_STEPS = 40;
+  // giới hạn an toàn cho 1 lệnh (chống vòng lặp vô tận / tốn token); đoạn chat dài thì tự thu gọn nên đặt rộng
+  const MAX_STEPS = 120;
+  const COMPACT_AT = 150000; // ký tự lịch sử gửi đi vượt mức này → tóm tắt phần cũ
+  const KEEP_FULL_TOOLS = 4; // trong lệnh đang làm: chỉ giữ đủ 4 kết quả công cụ gần nhất, cũ hơn thì rút gọn
   const KNOWN_SKILLS = [
     ['simi-tim-kiem-web', 'Tìm trên web'], ['simi-doc-trang-web', 'Đọc trang web'], ['simi-trinh-duyet', 'Dùng trình duyệt'],
     ['simi-doc-pdf', 'Đọc PDF'], ['simi-tai-lieu', 'Soạn tài liệu'], ['simi-tao-anh', 'Tạo ảnh'],
@@ -35,13 +38,26 @@
   }
 
   // ---------- model ----------
+  // tên model dễ đọc, giống Văn Phòng AI: bỏ mã nguồn phía trước (cc/, cx/, ag/, muse2api/…),
+  // claude-opus-5-5 → Claude Opus 5.5 · gpt-6.1-sol → GPT 6.1 Sol · gemini-3.1-pro-high → Gemini 3.1 Pro High
+  function niceModel(m) {
+    const own = typeof m.display_name === 'string' ? m.display_name.trim() : '';
+    if (own && own !== m.id && !own.includes('/')) return own;
+    const name = String(m.id).split('/').pop().replace(/\[1m\]$/i, '');
+    const fam = /^(gpt|claude-(?:opus|sonnet|haiku|fable|mythos)|gemini)-(.+)$/i.exec(name);
+    const words = (t) => t.replace(/^(\d+)-(\d+)(?=-|$)/, '$1.$2').split('-').filter(Boolean).map((w) => (/^\d/.test(w) ? w : w[0].toUpperCase() + w.slice(1))).join(' ');
+    if (!fam) return words(name);
+    const family = fam[1].toLowerCase() === 'gpt' ? 'GPT' : fam[1].split('-').map((w) => w[0].toUpperCase() + w.slice(1)).join(' ');
+    return family + ' ' + words(fam[2]);
+  }
   async function loadModels() {
     try {
       const r = await api('/models');
       if (r.status === 401 || r.status === 403) throw new Error('Key SIMI không hợp lệ');
       if (!r.ok) throw new Error('Gateway trả lỗi ' + r.status);
-      const ids = ((await r.json()).data || []).map((m) => m.id).filter(Boolean);
-      const sel = $('#model'); sel.replaceChildren(...ids.map((id) => Object.assign(document.createElement('option'), { value: id, textContent: id })));
+      const data = ((await r.json()).data || []).filter((m) => m && m.id);
+      const ids = data.map((m) => m.id);
+      const sel = $('#model'); sel.replaceChildren(...data.map((m) => Object.assign(document.createElement('option'), { value: m.id, textContent: niceModel(m), title: m.id })));
       const saved = (await chrome.storage.local.get('simiModel')).simiModel;
       S.model = ids.includes(saved) ? saved : ids[0] || '';
       sel.value = S.model;
@@ -188,12 +204,16 @@
         toEnd();
         return { done: (bad) => { if (bad) li.classList.add('bad'); head(false, 'Đã làm ' + v.steps.length + ' bước'); } };
       },
+      note(t) { steps.classList.remove('hidden'); const li = el('li', 'note', t); list.append(li); v.notes = (v.notes || []).concat([[v.steps.length, t]]); toEnd(); },
       text(t) { v.md = t; body.innerHTML = md(t); toEnd(); },
       typing(on) { const t = n.querySelector('.typing'); if (on && !t) { const d = el('div', 'typing'); d.append(el('i'), el('i'), el('i')); n.insertBefore(d, extra); } else if (!on && t) t.remove(); },
       error(t) { v.err = t; extra.append(el('div', 'err', t)); toEnd(); },
       suggest(opts) { v.sugg = opts; const w = el('div', 'sugg'); for (const o of opts) { const b = el('button', 'chipbtn', o); b.onclick = () => { w.remove(); send(o); }; w.append(b); } extra.append(w); toEnd(); },
     };
-    for (const s of v.steps.splice(0)) api2.step(s, false).done();
+    const notes = v.notes || []; v.notes = [];
+    const old = v.steps.splice(0);
+    old.forEach((s, i) => { for (const n of notes) if (n[0] === i) api2.note(n[1]); api2.step(s, false).done(); });
+    for (const n of notes) if (n[0] >= old.length) api2.note(n[1]);
     if (v.md) api2.text(v.md);
     if (v.err) api2.error(v.err);
     if (v.sugg && v.sugg.length && v === S.view[S.view.length - 1]) api2.suggest(v.sugg);
@@ -246,12 +266,47 @@
   // lịch sử gửi đi: bỏ ảnh cũ, rút gọn kết quả công cụ của các lượt trước (đỡ tốn token, vẫn nhớ đã làm gì)
   function history() {
     const lastUser = S.msgs.map((m) => m.role).lastIndexOf('user');
+    const toolIdx = S.msgs.map((m, i) => (m.role === 'tool' ? i : -1)).filter((i) => i >= 0);
+    const keepTool = new Set(toolIdx.slice(-KEEP_FULL_TOOLS));
+    const imgIdx = S.msgs.map((m, i) => (Array.isArray(m.content) && m.content.some((p) => p.type === 'image_url') ? i : -1)).filter((i) => i >= 0);
+    const keepImg = new Set([lastUser, imgIdx[imgIdx.length - 1]]);
     return S.msgs.map(fixCalls).map((m, i) => {
-      if (i >= lastUser) return m;
+      if (i >= lastUser) {
+        // trong lệnh đang làm: kết quả công cụ cũ (ảnh chụp trang, nội dung trang đã qua) chỉ giữ phần đầu
+        if (m.role === 'tool' && !keepTool.has(i) && typeof m.content === 'string' && m.content.length > 800) return { ...m, content: m.content.slice(0, 800) + '…(kết quả cũ đã rút gọn)' };
+        if (Array.isArray(m.content) && !keepImg.has(i)) return { ...m, content: m.content.filter((p) => p.type === 'text').map((p) => p.text).join('\n') + ' [ảnh cũ đã bỏ]' };
+        return m;
+      }
       if (m.role === 'tool' && typeof m.content === 'string' && m.content.length > 600) return { ...m, content: m.content.slice(0, 600) + '…(đã rút gọn)' };
       if (Array.isArray(m.content)) return { ...m, content: m.content.filter((p) => p.type === 'text').map((p) => p.text).join('\n') + ' [ảnh đã gửi trước đó]' };
       return m;
     });
+  }
+
+  // ---------- thu gọn (compact): lịch sử quá dài → nhờ model tóm tắt phần cũ, giữ nguyên ~10 tin gần nhất ----------
+  async function compactIfNeeded(view) {
+    if (JSON.stringify(history()).length < COMPACT_AT) return;
+    let cut = S.msgs.length - 10;
+    while (cut > 0 && S.msgs[cut].role !== 'assistant') cut--; // cắt ngay trước 1 tin của SIMI → không tách lời gọi công cụ khỏi kết quả
+    if (cut < 3) return;
+    const st = view.step('Thu gọn đoạn chat cũ để làm tiếp', true);
+    const lines = S.msgs.slice(0, cut).map((m) => {
+      const c = typeof m.content === 'string' ? m.content : Array.isArray(m.content) ? m.content.filter((p) => p.type === 'text').map((p) => p.text).join(' ') : '';
+      if (m.role === 'tool') return 'KẾT QUẢ CÔNG CỤ: ' + c.slice(0, 400);
+      if (m.role === 'assistant') return 'SIMI: ' + (c || '') + (m.tool_calls ? ' [gọi: ' + m.tool_calls.map((t) => t.function.name + ' ' + t.function.arguments).join('; ').slice(0, 300) + ']' : '');
+      return 'NGƯỜI DÙNG: ' + c.slice(0, 3000);
+    }).join('\n').slice(-120000);
+    try {
+      const r = await api('/chat/completions', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model: S.model || undefined, stream: false, messages: [
+        { role: 'system', content: 'Tóm tắt đoạn làm việc dưới đây để trợ lý làm tiếp mà không cần đọc lại. Giữ nguyên: yêu cầu của người dùng (đúng ý, đủ chi tiết), các việc đã làm xong, mọi số liệu / link / tên đã thu thập, thay đổi đã lưu trên web, việc còn dang dở và bước tiếp theo. Viết tiếng Việt, gạch đầu dòng, tối đa 400 từ.' },
+        { role: 'user', content: lines }] }) });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const j = await r.json();
+      const sum = (j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content || '').trim();
+      if (!sum) throw new Error('tóm tắt rỗng');
+      S.msgs = [{ role: 'user', content: '[Tóm tắt phần trước của đoạn chat – SIMI tự thu gọn cho đỡ dài]\n' + sum }, ...S.msgs.slice(cut)];
+      st.done();
+    } catch (e) { st.done(true); /* tóm tắt lỗi: vẫn làm tiếp với lịch sử đã rút gọn */ }
   }
 
   // ---------- gọi model (stream) ----------
@@ -327,7 +382,7 @@
   }
 
   async function work(view) {
-    S.running = true; S.stopped = false; setRunning(true);
+    S.running = true; S.stopped = false; setRunning(true); lobbyStatus(true);
     const ctx = {
       get tabId() { return S.ctlTab; },
       setTab: (id) => { S.ctlTab = id; S.allowed.add(id); refreshTab(); },
@@ -338,14 +393,19 @@
       for (let step = 0; step < MAX_STEPS; step++) {
         const control = canControl(S.ctlTab);
         const tools = control ? SimiTools.DEFS : SimiTools.DEFS.filter((d) => ['page_snapshot', 'page_read', 'find_text', 'screenshot', 'list_tabs', 'load_skill', 'suggest_replies'].includes(d.function.name));
+        await compactIfNeeded(view);
         view.typing(true);
         const res = await chat(view, tools, said);
         view.typing(false);
-        if (res.content && res.content.trim()) said = said ? said + '\n\n' + res.content.trim() : res.content.trim();
+        const realWork = res.calls.some((c) => c.function.name !== 'suggest_replies');
+        const said1 = (res.content || '').trim();
+        if (said1 && realWork) { view.note(said1); view.text(said); } // lời dẫn giữa chừng ("Em mở trang…") → danh sách bước
+        else if (said1) said = said ? said + '\n\n' + said1 : said1;
         const msg = { role: 'assistant', content: res.content || null };
         if (res.calls.length) msg.tool_calls = res.calls;
         S.msgs.push(msg);
         if (!res.calls.length) break;
+        const shots = [];
         for (const c of res.calls) {
           if (S.stopped) throw new Error('stopped');
           let args = {}; try { args = JSON.parse(c.function.arguments || '{}'); } catch { /* tham số hỏng → rỗng */ }
@@ -357,10 +417,12 @@
           st.done(bad);
           const text = typeof out === 'string' ? out : out && out.text ? out.text : JSON.stringify(out ?? '');
           S.msgs.push({ role: 'tool', tool_call_id: c.id, content: String(text).slice(0, 24000) });
-          if (out && out.image) S.msgs.push({ role: 'user', content: [{ type: 'text', text: '(Ảnh chụp từ công cụ screenshot)' }, { type: 'image_url', image_url: { url: out.image } }] });
+          if (out && out.image) shots.push(out.image);
         }
+        // ảnh chụp gửi sau khi đủ kết quả công cụ (không chen giữa các kết quả của cùng 1 lượt)
+        if (shots.length) S.msgs.push({ role: 'user', content: [{ type: 'text', text: '(Ảnh chụp từ công cụ screenshot)' }, ...shots.map((url) => ({ type: 'image_url', image_url: { url } }))] });
         if (res.calls.every((c) => c.function.name === 'suggest_replies')) break; // trả lời xong, chỉ kèm gợi ý
-        if (step === MAX_STEPS - 1) view.error('SIMI đã làm ' + MAX_STEPS + ' bước cho lệnh này. Nhắn "tiếp tục" nếu muốn làm tiếp.');
+        if (step === MAX_STEPS - 1) { view.error('SIMI đã làm ' + MAX_STEPS + ' bước cho lệnh này và tạm dừng để anh/chị xem lại.'); view.suggest(['Làm tiếp']); }
       }
     } catch (e) {
       view.typing(false);
@@ -370,7 +432,7 @@
       const last = S.msgs[S.msgs.length - 1];
       if (last && last.role === 'assistant' && last.tool_calls) { const done = new Set(S.msgs.filter((m) => m.role === 'tool').map((m) => m.tool_call_id)); last.tool_calls = last.tool_calls.filter((t) => done.has(t.id)); if (!last.tool_calls.length) delete last.tool_calls; }
     } finally {
-      S.running = false; S.abort = null; setRunning(false); SimiTools.detach(); save();
+      S.running = false; S.abort = null; setRunning(false); SimiTools.detach(); save(); lobbyStatus(false);
     }
   }
   function stop() { S.stopped = true; if (S.abort) S.abort.abort(); }
@@ -473,11 +535,51 @@
     } catch (e) { status('bad', 'Không chụp được trang: ' + e.message); }
   });
 
+  // ---------- Sảnh: mở khung SIMI = online trong Sảnh của Văn Phòng AI (cùng người với app trên máy này nhờ mã máy) ----------
+  const LB = { ctrl: null, on: false, wait: 2000, stop: false };
+  async function lobbyConnect() {
+    if (LB.ctrl || LB.stop || !S.showOnline) return;
+    const c = await cfg();
+    if (!c.key || !c.clientId) return; // chưa có mã máy (cấu hình tay) → không vào Sảnh, khỏi báo lỗi
+    const ctrl = LB.ctrl = new AbortController();
+    try {
+      const r = await fetch(c.gateway + '/lobby/stream', { signal: ctrl.signal, headers: {
+        authorization: 'Bearer ' + c.key, 'x-ltn-client-id': c.clientId, 'x-simi-client': 'chrome',
+        'x-vanphong-version': 'chrome-' + chrome.runtime.getManifest().version, 'x-vanphong-os': 'chrome' } });
+      if (r.status === 401 || r.status === 403 || r.status === 400) { LB.stop = true; return; } // key không vào được Sảnh / bị mời ra
+      if (!r.ok || !r.body) throw new Error('HTTP ' + r.status);
+      LB.on = true; LB.wait = 2000;
+      const rd = r.body.getReader();
+      for (;;) { const { done } = await rd.read(); if (done) break; } // chỉ giữ kết nối, không cần đọc sự kiện
+    } catch { /* mất mạng / Gateway khởi động lại → nối lại */ }
+    LB.on = false;
+    if (LB.ctrl === ctrl) LB.ctrl = null;
+    if (!ctrl.signal.aborted && !LB.stop && S.showOnline) { setTimeout(lobbyConnect, LB.wait); LB.wait = Math.min(LB.wait * 2, 60000); }
+  }
+  function lobbyDisconnect() { if (LB.ctrl) { LB.ctrl.abort(); LB.ctrl = null; } LB.on = false; }
+  async function lobbyStatus(working) {
+    if (!S.showOnline || !LB.on) return;
+    let host = '';
+    try { const t = S.ctlTab != null ? await chrome.tabs.get(S.ctlTab) : null; host = t && t.url ? new URL(t.url).hostname.replace(/^www\./, '') : ''; } catch { /* tab đã đóng */ }
+    const status = working ? { activity: 'web', text: '🌐 Đang dùng SIMI trên Chrome', ...(host ? { task: 'Đang làm trên ' + host } : {}) } : { activity: 'idle', text: '' };
+    api('/lobby/state', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client: 'chrome', status }) }).catch(() => {});
+  }
+  addEventListener('pagehide', lobbyDisconnect);
+
   // ---------- khởi động ----------
-  chrome.storage.local.get('simiSettings').then(({ simiSettings }) => { if (simiSettings && simiSettings.autoAllow === false) S.autoAllow = false; refreshTab(); });
+  chrome.storage.local.get('simiSettings').then(({ simiSettings }) => {
+    if (simiSettings && simiSettings.autoAllow === false) S.autoAllow = false;
+    S.showOnline = !(simiSettings && simiSettings.showOnline === false);
+    refreshTab(); lobbyConnect();
+  });
   chrome.storage.onChanged.addListener((ch) => {
     if (ch.simiConfig) { loadModels(); loadSkills(); }
-    if (ch.simiSettings) { S.autoAllow = !(ch.simiSettings.newValue && ch.simiSettings.newValue.autoAllow === false); refreshTab(); }
+    if (ch.simiSettings) {
+      const nv = ch.simiSettings.newValue || {};
+      S.autoAllow = nv.autoAllow !== false; refreshTab();
+      S.showOnline = nv.showOnline !== false; if (S.showOnline) { LB.stop = false; lobbyConnect(); } else lobbyDisconnect();
+    }
+    if (ch.simiConfig) { LB.stop = false; lobbyDisconnect(); lobbyConnect(); }
   });
   refreshTab(); restore(); loadModels(); loadSkills(); input.focus();
 })();

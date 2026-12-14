@@ -338,12 +338,23 @@ class Lobby {
     const prof = this.profileOf(ident);
     const online = !!(m && m.conns.size && !prof.hidden);
     return {
+      ...this.shownStatus(m, online),
       id, name: prof.name, teamId: ident.teamId, teamName: ident.teamName, role: ident.role, shared: ident.shared,
       admin: isAdmin(ident) || undefined, avatar: prof.avatar, online,
-      status: online ? m.status : null,
       pos: online ? m.pos : null,
       dance: online && m.dance ? m.dance : undefined
     };
+  }
+
+  // SIMI cho Chrome báo trạng thái riêng (body.client = "chrome") để không đè trạng thái của Văn Phòng AI:
+  // Chrome đang làm việc (≤ 15 phút) thì hiện của Chrome; chỉ mở mỗi khung SIMI trên Chrome thì ghi "Đang online trên Chrome"
+  shownStatus(m, online) {
+    if (!online) return { status: null };
+    const ext = m.extStatus;
+    if (ext && ext.activity !== "idle" && Date.now() - ext.at < 15 * 60_000) { const { at, ...st } = ext; return { status: st }; }
+    const onlyChrome = [...m.conns].every((r) => r.lobbyClient === "chrome");
+    if (onlyChrome && (!m.status || (m.status.activity === "idle" && !m.status.text))) return { status: { activity: "idle", text: "🌐 Đang online trên Chrome", model: "" } };
+    return { status: m.status };
   }
 
   canAccess(ident, room) {
@@ -502,6 +513,7 @@ class Lobby {
     // phiên bản app + hệ điều hành của máy (cho admin xem bao nhiêu máy đã lên bản mới)
     res.appVersion = cleanText(req.headers["x-vanphong-version"], 20).replace(/[^0-9a-z.+-]/gi, "");
     res.appOs = cleanText(req.headers["x-vanphong-os"], 24).replace(/[^0-9a-z._-]/gi, "");
+    res.lobbyClient = req.headers["x-simi-client"] === "chrome" ? "chrome" : "app";
     res.connectedAt = Date.now();
     m.conns.add(res);
     const others = [...this.members.keys()].filter((id) => id !== ident.id).map((id) => this.publicMember(id)).filter((x) => x && x.online);
@@ -514,6 +526,8 @@ class Lobby {
       clearInterval(ping);
       const devBefore = this.devices(m);
       if (!m.conns.delete(res)) return;
+      // đóng khung SIMI trên Chrome giữa lúc đang làm → bỏ trạng thái của Chrome ngay
+      if (res.lobbyClient === "chrome" && m.extStatus && ![...m.conns].some((r) => r.lobbyClient === "chrome")) { m.extStatus = null; if (m.conns.size) this.broadcastMember(ident.id); }
       if (m.conns.size) { this.tellDevices(m, devBefore); return; }
       m.leaveTimer = setTimeout(() => {
         if (m.conns.size) return;
@@ -532,7 +546,10 @@ class Lobby {
     if (!this.allow(m, "state")) throw httpError(429, "Gửi quá nhanh, chậm lại một chút", "rate_limit_error");
     const hidden = this.profileOf(ident).hidden;
     const status = cleanStatus(body.status);
-    if (status) { m.status = status; if (!hidden) this.queueBroadcast("member", ident.id); }
+    if (status) {
+      if (body.client === "chrome") m.extStatus = { ...status, at: Date.now() }; else m.status = status;
+      if (!hidden) this.queueBroadcast("member", ident.id);
+    }
     if (body.pos && Number.isFinite(body.pos.x) && Number.isFinite(body.pos.z)) {
       // seat: mã chỗ ngồi trong Sảnh (ghế quầy bar, bàn ăn, sofa…) – để người khác thấy mình đang ngồi
       const seat = typeof body.pos.seat === "string" && SEAT.test(body.pos.seat) ? body.pos.seat : null;

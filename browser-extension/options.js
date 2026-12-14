@@ -6,13 +6,14 @@ chrome.storage.local.get(['simiConfig', 'simiSettings']).then(({ simiConfig = {}
   $('#gateway').value = simiConfig.gateway || file.gateway || 'https://ai.simi.vn/v1';
   $('#key').value = simiConfig.key || '';
   $('#autoAllow').checked = simiSettings.autoAllow !== false;
+  $('#showOnline').checked = simiSettings.showOnline !== false;
 });
 $('#save').addEventListener('click', async () => {
   const msg = $('#msg'); msg.className = ''; msg.textContent = 'Đang kiểm tra…';
   let gateway = $('#gateway').value.trim().replace(/\/+$/, '') || 'https://ai.simi.vn/v1';
   if (!/\/v1$/.test(gateway)) gateway += '/v1';
   const key = $('#key').value.trim();
-  await chrome.storage.local.set({ simiConfig: { gateway, key, clientId: file.clientId || '' }, simiSettings: { autoAllow: $('#autoAllow').checked } });
+  await chrome.storage.local.set({ simiConfig: { gateway, key, clientId: file.clientId || '' }, simiSettings: { autoAllow: $('#autoAllow').checked, showOnline: $('#showOnline').checked } });
   try {
     const useKey = key || file.key;
     if (!useKey) throw new Error('chưa có key');
