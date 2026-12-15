@@ -41,6 +41,8 @@ output/pdf/giao-an-*.pdf
 output/pdf/huong-dan-*.pdf
 data/device-updates*.json
 data/device-updates*.json.*
+# cham diem cau tra loi SIMI cho Chrome (co noi dung cau hoi cua nhan vien) - chi nam tren server
+data/feedback/
 data/lobby/
 data/releases/
 # phiên Sảnh điện thoại (mã băm token)

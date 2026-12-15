@@ -81,6 +81,7 @@
   const DEFS = [
     fn('page_snapshot', 'Đọc tab đang điều khiển: tiêu đề, URL, các nút / ô nhập / link kèm mã [eN], và nội dung chính. Gọi trước khi bấm / gõ, và gọi lại sau mỗi lần trang đổi.', { full: { type: 'boolean', description: 'true = lấy nhiều phần tử và nội dung hơn' } }),
     fn('read_url', 'Xem chi tiết 1 link (trang sản phẩm, bài viết) trong tab chạy ngầm: tự mở, cuộn đọc hết (chữ + link), rồi đóng – 1 bước, không đụng tab người dùng đang xem. Dùng khi nghiên cứu / so sánh nhiều sản phẩm: đọc trang danh sách để lấy link rồi read_url từng link.', { url: { type: 'string', description: 'Link cần xem (lấy từ phần "Link trên trang")' } }, ['url']),
+    fn('extract_cards', 'Trích thẻ sản phẩm trên trang danh sách (Shopee / Taobao / Lazada…) thành bảng có cấu trúc: tên, giá, đã bán, link. Dùng TRƯỚC khi nghiên cứu / so sánh trên trang danh sách, thay vì đọc văn bản phẳng. Tự cuộn vài nhịp để trang tải thêm thẻ.', { limit: { type: 'integer', description: 'Số thẻ tối đa, mặc định 60' } }),
     fn('page_read', 'Đọc chữ của tab (bài viết, mô tả sản phẩm, bảng giá…). all=true: tự cuộn HẾT trang từ đầu tới cuối (1 bước, tối đa ~25 giây) để trang tải đủ mô tả, thông số, đánh giá rồi đọc tất cả – dùng khi cần xem / tổng hợp / đánh giá cả trang hoặc sản phẩm, thay vì cuộn từng màn.', { all: { type: 'boolean', description: 'true = tự cuộn hết trang rồi đọc (nên dùng cho trang sản phẩm, bài dài)' }, sheet: { type: 'string', description: 'Google Sheets: tên trang tính cần đọc (không cần bấm sang); bỏ trống = trang đang mở' }, max: { type: 'integer', description: 'Số ký tự tối đa, mặc định 20000 (all: 40000)' } }),
     fn('find_text', 'Tìm các dòng chữ trên trang có chứa từ khoá.', { text: { type: 'string' } }, ['text']),
     fn('click', 'Bấm vào phần tử theo mã [eN].', { ref: REF }, ['ref']),
@@ -101,7 +102,7 @@
     fn('suggest_replies', 'Hiện 2–4 nút gợi ý câu trả lời tiếp theo cho người dùng bấm (mỗi gợi ý ngắn, viết như lời người dùng nói).', { options: { type: 'array', items: { type: 'string' }, minItems: 2, maxItems: 4 } }, ['options']),
   ];
   const LABEL = {
-    read_url: 'Xem chi tiết', page_snapshot: 'Đọc trang', page_read: 'Đọc nội dung', find_text: 'Tìm chữ', click: 'Bấm', type: 'Điền', select_option: 'Chọn', press_key: 'Bấm phím',
+    read_url: 'Xem chi tiết', extract_cards: 'Trích thẻ sản phẩm', page_snapshot: 'Đọc trang', page_read: 'Đọc nội dung', find_text: 'Tìm chữ', click: 'Bấm', type: 'Điền', select_option: 'Chọn', press_key: 'Bấm phím',
     scroll: 'Cuộn', navigate: 'Mở trang', go_back: 'Quay lại', new_tab: 'Mở tab mới', list_tabs: 'Xem các tab', switch_tab: 'Chuyển tab', wait: 'Chờ',
     screenshot: 'Chụp màn hình', load_skill: 'Nạp skill', suggest_replies: 'Gợi ý', update_plan: 'Lập kế hoạch', save_note: 'Ghi chép',
   };
@@ -117,15 +118,23 @@
     }
     switch (name) {
       case 'page_snapshot': return inPage(tabId, 'snapshot', 14000, !!args.full);
+      case 'extract_cards': return inPage(tabId, 'extractCards', Math.min(80, Number(args.limit) || 60));
       case 'page_read': return args.all ? inPage(tabId, 'readAll', Math.min(60000, Number(args.max) || 40000), String(args.sheet || '')) : inPage(tabId, 'read', Math.min(60000, Number(args.max) || 20000), String(args.sheet || ''));
       case 'find_text': { const r = await inPage(tabId, 'findText', args.text); return r.length ? r.join('\n') : 'Không thấy "' + args.text + '" trên trang.'; }
       case 'click': {
         const at = await inPage(tabId, 'locate', args.ref);
         if (at.error) return at.error;
+        const before = await chrome.tabs.get(tabId).catch(() => null);
         await inPage(tabId, 'cursor', at.x, at.y, 'click');
         try { if (at.covered) throw new Error('bị che'); await sleep(250); await realClick(tabId, at.x, at.y); } catch { await inPage(tabId, 'jsClick', args.ref); }
-        await sleep(700);
-        return 'Đã bấm [' + args.ref + '] "' + at.label + '". Trang có thể đã đổi – gọi page_snapshot để xem kết quả.';
+        await sleep(900);
+        const after = await chrome.tabs.get(tabId).catch(() => null);
+        const moved = before && after && before.url !== after.url;
+        const cap = await inPage(tabId, 'captcha').catch(() => false);
+        return 'Đã bấm [' + args.ref + '] "' + at.label + '". '
+          + (moved ? 'Trang đã chuyển tới: ' + after.title + ' (' + after.url + '). Gọi page_snapshot để đọc trang mới.'
+            : 'Trang chưa chuyển địa chỉ' + (after ? ' (vẫn ở: ' + after.title + ')' : '') + ' – có thể đã mở hộp thoại / đổi nội dung tại chỗ; gọi page_snapshot nếu cần xem kết quả.')
+          + (cap ? '\n⚠ Trang đang hiện CAPTCHA / XÁC MINH – dừng, báo người dùng tự xử lý.' : '');
       }
       case 'type': {
         const at = await inPage(tabId, 'locate', args.ref);
@@ -151,7 +160,7 @@
         await sleep(400); return 'Đã bấm ' + args.key + '.';
       }
       case 'scroll': { const r = await inPage(tabId, 'scroll', args.ref || null, args.direction || 'down', 0.8); return r.error || 'Đã cuộn ' + r.moved + 'px (vị trí ' + r.pos + '/' + r.max + ').'; }
-      case 'navigate': { await pace(); await chrome.tabs.update(tabId, { url: normUrl(args.url) }); await waitLoad(tabId); const t = await chrome.tabs.get(tabId); return 'Đã mở: ' + t.title + ' (' + t.url + '). Gọi page_snapshot để đọc.'; }
+      case 'navigate': { await pace(); await chrome.tabs.update(tabId, { url: normUrl(args.url) }); await waitLoad(tabId); const t = await chrome.tabs.get(tabId); const snap = await inPage(tabId, 'snapshot', 6000, false).catch(() => ''); return 'Đã mở: ' + t.title + ' (' + t.url + ').' + (snap ? '\n\n' + snap : ' Gọi page_snapshot để đọc.'); }
       case 'go_back': { await pace(); await chrome.tabs.goBack(tabId).catch(() => {}); await waitLoad(tabId, 10000); const t = await chrome.tabs.get(tabId); return 'Đã quay lại: ' + t.title + ' (' + t.url + ').'; }
       case 'read_url': {
         const url = normUrl(args.url); if (!okUrl(url)) return 'Link không hợp lệ: ' + args.url;
@@ -164,7 +173,7 @@
           return await inPage(t.id, 'readAll', 30000, '');
         } finally { chrome.tabs.remove(t.id).catch(() => {}); }
       }
-      case 'new_tab': { await pace(); const t = await chrome.tabs.create({ url: normUrl(args.url), active: true }); ctx.setTab(t.id); await waitLoad(t.id); const t2 = await chrome.tabs.get(t.id); return 'Đã mở tab mới [' + t.id + ']: ' + t2.title + ' (' + t2.url + '). Đang điều khiển tab này.'; }
+      case 'new_tab': { await pace(); const t = await chrome.tabs.create({ url: normUrl(args.url), active: true }); ctx.setTab(t.id); await waitLoad(t.id); const t2 = await chrome.tabs.get(t.id); const snap = await inPage(t.id, 'snapshot', 6000, false).catch(() => ''); return 'Đã mở tab mới [' + t.id + ']: ' + t2.title + ' (' + t2.url + '). Đang điều khiển tab này.' + (snap ? '\n\n' + snap : ''); }
       case 'list_tabs': { const tabs = await chrome.tabs.query({ currentWindow: true }); return tabs.map((t) => '[' + t.id + ']' + (t.id === tabId ? ' (đang điều khiển)' : '') + (t.active ? ' (đang xem)' : '') + ' ' + (t.title || '') + ' – ' + (t.url || '')).join('\n'); }
       case 'switch_tab': { const t = await chrome.tabs.get(Number(args.tab_id)).catch(() => null); if (!t) return 'Không có tab ' + args.tab_id; await chrome.tabs.update(t.id, { active: true }); ctx.setTab(t.id); return 'Đang điều khiển tab [' + t.id + ']: ' + t.title + ' (' + t.url + ').'; }
       case 'wait': await sleep(Math.max(0.2, Math.min(10, Number(args.seconds) || 1)) * 1000); return 'Đã chờ.';

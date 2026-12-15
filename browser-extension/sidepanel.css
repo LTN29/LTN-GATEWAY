@@ -197,3 +197,7 @@ body.dropping::after { content: "Thả ảnh vào đây để gửi kèm"; posit
 .plan li::before { content: ""; flex: none; width: 14px; height: 14px; margin-top: 2px; border-radius: 50%; border: 1.5px solid var(--meta); box-sizing: border-box; }
 .plan li.done { color: var(--meta); }
 .plan li.done::before { border-color: var(--ok, #1a8f4c); background: var(--ok, #1a8f4c) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6 12.5l4 4 8-9' fill='none' stroke='white' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E") center / 10px no-repeat; }
+.fb { display: flex; gap: 4px; align-items: center; margin-top: 6px; }
+.fbbtn { border: 0; background: none; border-radius: 8px; padding: 4px 7px; font-size: 14px; line-height: 1; cursor: pointer; opacity: .55; filter: grayscale(1); }
+.fbbtn:hover { opacity: 1; filter: none; background: var(--soft); }
+.fbthanks { font-size: 12px; color: var(--meta); }

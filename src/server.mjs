@@ -41,6 +41,7 @@ import { createSseNamespaceRestorer, flattenNamespaceTools, restoreNamespaceCall
 import { sanitizeToolSchemas } from "./tool-schema-policy.mjs";
 import { modelListSummary, requestToolSummary, responseToolCalls, trailingToolResults } from "./tool-telemetry.mjs";
 import { normalizeUpdateReport, recordUpdateReport } from "./device-update-store.mjs";
+import { normalizeFeedback, recordFeedback } from "./feedback-store.mjs";
 import {
   browserPageScope,
   getBrowserPage,
@@ -1481,6 +1482,7 @@ export function createGatewayServer() {
     (req.method === "POST" && pathname === "/v1/responses") ||
     (req.method === "POST" && pathname === "/v1/browser/page") ||
     (req.method === "POST" && pathname === "/v1/simi/update-report") ||
+    (req.method === "POST" && pathname === "/v1/feedback") ||
     ((req.method === "GET" || req.method === "POST") && isLobbyPath(pathname)) ||
     ((req.method === "GET" || req.method === "POST") && isMobileApiPath(pathname)) ||
     (req.method === "POST" && capabilityPostPaths.has(pathname)) ||
@@ -1633,6 +1635,24 @@ export function createGatewayServer() {
         bundleVersion: report.bundleVersion,
         failed: report.failed.length
       });
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+
+    // chấm điểm câu trả lời từ SIMI cho Chrome (👍 / 👎) – lưu để rà soát hằng tuần
+    if (req.method === "POST" && pathname === "/v1/feedback") {
+      let fb;
+      try {
+        fb = normalizeFeedback(JSON.parse((await readBody(req, 65_536)).toString("utf8")));
+      } catch (error) {
+        sendJson(res, error.statusCode || 400, openAiError(
+          error instanceof SyntaxError ? "Chấm điểm phải là JSON." : error.message, "invalid_request_error"));
+        return;
+      }
+      const cid = String(req.headers["x-ltn-client-id"] || "").trim();
+      const clientIdHash = cid ? createHash("sha256").update(cid).digest("hex") : "";
+      await recordFeedback(principal, clientIdHash, fb, { minimal: isOutsideControlPrincipal(principal) });
+      jsonLog("feedback_recorded", { requestId: id, userId: principal.userId, team: principal.team?.code, vote: fb.vote, model: fb.model, steps: fb.steps, version: fb.version });
       sendJson(res, 200, { ok: true });
       return;
     }

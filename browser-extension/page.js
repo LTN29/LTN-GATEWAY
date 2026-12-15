@@ -2,8 +2,18 @@
 // Đọc trang thành văn bản gọn có mã [eN] cho từng nút / ô nhập, bấm, điền, cuộn, nhận biết captcha và ô nhạy cảm.
 // Được nạp lại mỗi lần cần (an toàn khi nạp nhiều lần).
 (() => {
-  if (globalThis.__simiPage && globalThis.__simiPage.v === 6) return;
+  if (globalThis.__simiPage && globalThis.__simiPage.v === 7) return;
   const clean = (t, n) => String(t || '').replace(/\s+/g, ' ').trim().slice(0, n);
+  // link rút gọn: Taobao / Tmall chỉ giữ mã sản phẩm, Shopee / Lazada / Tiki bỏ tham số theo dõi
+  const tidyUrl = (href) => {
+    try {
+      const u = new URL(href, location.href);
+      if (!/^https?:$/.test(u.protocol)) return '';
+      if (/(^|\.)(taobao|tmall)\.com$/.test(u.hostname) && u.searchParams.get('id')) return u.origin + u.pathname + '?id=' + u.searchParams.get('id');
+      if (/(^|\.)(shopee|lazada|tiki)\./.test(u.hostname)) return u.origin + u.pathname;
+      u.hash = ''; return u.href.slice(0, 220);
+    } catch { return ''; }
+  };
   const vis = (el) => {
     const r = el.getBoundingClientRect(); if (r.width < 2 || r.height < 2) return false;
     const s = getComputedStyle(el); return s.visibility !== 'hidden' && s.display !== 'none' && Number(s.opacity) > 0.05;
@@ -67,7 +77,7 @@
       else if (role === 'textbox' && el.value) line += ' = "' + clean(el.value, 60) + '"';
       if (type === 'checkbox' || type === 'radio' || role === 'checkbox' || role === 'switch') line += el.checked || el.getAttribute('aria-checked') === 'true' ? ' ✓' : ' ☐';
       if (tag === 'select') line += ' = "' + clean(el.options[el.selectedIndex] && el.options[el.selectedIndex].text, 40) + '" (' + [...el.options].slice(0, 8).map((o) => clean(o.text, 25)).join(' | ') + ')';
-      if (tag === 'a') { const h = el.getAttribute('href') || ''; if (h && !h.startsWith('javascript')) line += ' → ' + clean(h, 90); }
+      if (tag === 'a') { const h = el.getAttribute('href') || ''; if (h && !h.startsWith('javascript')) line += ' → ' + (tidyUrl(h) || clean(h, 90)); }
       if (el.disabled) line += ' (khoá)';
       const r = el.getBoundingClientRect(); if (r.bottom < 0 || r.top > vh) line += ' ·ngoài màn hình';
       out.push(line);
@@ -144,16 +154,7 @@
     const view = box === document.scrollingElement || box === document.documentElement ? innerHeight : box.clientHeight;
     const start = box.scrollTop; const seen = new Set(); const lines = [];
     const links = new Map();
-    // link rút gọn: Taobao / Tmall chỉ giữ mã sản phẩm, Shopee / Lazada bỏ tham số theo dõi
-    const tidy = (href) => {
-      try {
-        const u = new URL(href, location.href);
-        if (!/^https?:$/.test(u.protocol)) return '';
-        if (/(^|\.)(taobao|tmall)\.com$/.test(u.hostname) && u.searchParams.get('id')) return u.origin + u.pathname + '?id=' + u.searchParams.get('id');
-        if (/(^|\.)(shopee|lazada|tiki)\./.test(u.hostname)) return u.origin + u.pathname;
-        u.hash = ''; return u.href.slice(0, 220);
-      } catch { return ''; }
-    };
+    const tidy = tidyUrl;
     const grabLinks = () => {
       for (const a of document.querySelectorAll('a[href]')) {
         if (links.size >= 200 || a.closest('nav,header,footer,[role=navigation]')) continue;
@@ -295,5 +296,59 @@
     return true;
   }
 
-  globalThis.__simiPage = { v: 6, snapshot, context, read, readAll, locate, jsClick, fill, focusRef, submitFrom, setOption, scroll, findText, cursor, captcha };
+  // trích thẻ sản phẩm trên trang danh sách thành bảng có cấu trúc (tên / giá / đã bán / link),
+  // để model không phải tự ghép số liệu từ văn bản phẳng. Tự cuộn vài nhịp để trang tải thêm thẻ.
+  async function extractCards(limit = 60) {
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    // giá: ¥299 · ₫399.000 (Shopee để ký hiệu trước) · 399.000đ · 1,299元 · 850000 VND
+    const priceRe = /([¥₫]\s*\d[\d.,]*|\d{1,3}([.,]\d{3})+\s*(₫|đ|元|VND)|\d{2,}\s*(₫|đ|元|VND))/;
+    // đã bán: "Đã bán 1,2k" · "已售 1万+" · "月销 500" · Taobao để số trước: "1000+人付款" / "3万+人收货"
+    const soldRe = /((đã bán|sold|已售|月销)\s*[:：]?\s*[\d.,]+\s*[kK万]?\+?|[\d.,]+\s*[kK万]?\+?\s*(人付款|人收货|人已买))/i;
+    const cards = new Map();
+    const collect = () => {
+      for (const a of document.querySelectorAll('a[href]')) {
+        if (cards.size >= limit) return;
+        if (a.closest('nav,header,footer,[role=navigation]')) continue;
+        const href = tidyUrl(a.getAttribute('href'));
+        if (!href || href === location.href || cards.has(href)) continue;
+        // leo lên tối đa 6 cấp để tìm "thẻ" chứa cả tên + giá, nhưng không leo quá to (tránh nuốt cả lưới)
+        // xét chính link trước (Taobao hay bọc cả thẻ trong 1 thẻ a), rồi leo tối đa 6 cấp tìm "thẻ" chứa tên + giá,
+        // không leo quá to (tránh nuốt cả lưới sản phẩm)
+        let el = a; let card = null;
+        for (let i = 0; i < 7 && el; i++) {
+          const t = el.innerText || '';
+          if (t.length > 800) break;
+          if (priceRe.test(t)) { card = el; break; }
+          el = el.parentElement;
+        }
+        if (!card) continue;
+        const lines = (card.innerText || '').split('\n').map((s) => s.trim()).filter(Boolean);
+        const text = lines.join(' | ');
+        const title = lines.filter((l) => !priceRe.test(l) && !soldRe.test(l)).sort((x, y) => y.length - x.length)[0] || clean(a.innerText, 110);
+        if (!title || title.length < 6) continue;
+        cards.set(href, {
+          title: clean(title, 110),
+          price: (text.match(priceRe) || [])[0] || '',
+          sold: ((text.match(soldRe) || [])[0] || '').replace(/\s+/g, ' '),
+          url: href,
+        });
+      }
+    };
+    const box = document.scrollingElement || document.documentElement;
+    const start = box.scrollTop;
+    collect();
+    for (let i = 0; i < 3 && cards.size < limit; i++) {
+      box.scrollTop = box.scrollTop + innerHeight * 0.9;
+      window.dispatchEvent(new Event('scroll'));
+      await sleep(450); collect();
+    }
+    box.scrollTop = start;
+    if (!cards.size) return 'Không nhận diện được thẻ sản phẩm nào trên trang này (trang có thể không phải danh sách sản phẩm, hoặc giá hiển thị dạng ảnh). Dùng page_read {all:true} để đọc toàn trang.' + (captcha() ? '\n⚠ Trang đang hiện captcha.' : '');
+    const rows = [...cards.values()].map((c, i) => '| ' + (i + 1) + ' | ' + c.title.replace(/\|/g, '/') + ' | ' + c.price + ' | ' + c.sold + ' | ' + c.url + ' |');
+    return 'Trang: ' + document.title + '\nURL: ' + location.href + '\nNhận diện được ' + cards.size + ' thẻ sản phẩm:\n\n| # | Tên | Giá | Đã bán | Link |\n|---|---|---|---|---|\n' + rows.join('\n')
+      + '\n\nChọn mẫu đại diện theo phân tầng (mỗi loại 2–3 mẫu: bán chạy, giá thấp, thương hiệu khác nhau) rồi dùng read_url mở trang chi tiết lấy thông số thật.'
+      + (captcha() ? '\n⚠ Trang đang hiện captcha.' : '');
+  }
+
+  globalThis.__simiPage = { v: 7, snapshot, context, read, readAll, extractCards, locate, jsClick, fill, focusRef, submitFrom, setOption, scroll, findText, cursor, captcha };
 })();
