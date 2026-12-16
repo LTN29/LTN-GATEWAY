@@ -12,7 +12,7 @@
     ['simi-doc-pdf', 'Đọc PDF'], ['simi-tai-lieu', 'Soạn tài liệu'], ['simi-tao-anh', 'Tạo ảnh'],
   ];
   const S = {
-    msgs: [], view: [], task: { plan: [], notes: [], noteStart: 0 }, running: false, stopped: false, abort: null, viewTab: null, ctlTab: null,
+    msgs: [], view: [], chatId: '', syncVP: true, task: { plan: [], notes: [], noteStart: 0 }, running: false, stopped: false, abort: null, viewTab: null, ctlTab: null,
     allowed: new Set(), denied: new Set(), autoAllow: true, atts: [], skills: KNOWN_SKILLS.map(([name, label]) => ({ name, label, description: '' })),
     skillCache: new Map(), model: '', pop: null,
   };
@@ -256,16 +256,24 @@
   // ---------- lưu đoạn chat (ảnh không lưu) ----------
   function save() {
     const strip = (m) => (Array.isArray(m.content) ? { ...m, content: m.content.filter((p) => p.type === 'text').map((p) => p.text).join('\n') + ' [ảnh]' } : m);
-    chrome.storage.local.set({ simiChat: { task: S.task, msgs: S.msgs.slice(-80).map(strip), view: S.view.slice(-40).map((v) => ({ ...v, imgs: [] })) } });
+    chrome.storage.local.set({ simiChat: { chatId: S.chatId, task: S.task, msgs: S.msgs.slice(-80).map(strip), view: S.view.slice(-40).map((v) => ({ ...v, imgs: [] })) } });
   }
+  const newChatId = () => 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   async function restore() {
     const c = (await chrome.storage.local.get('simiChat')).simiChat;
     if (c && Array.isArray(c.msgs)) { S.msgs = c.msgs; S.view = c.view || []; if (c.task && Array.isArray(c.task.notes)) S.task = { plan: c.task.plan || [], notes: c.task.notes, noteStart: Math.min(c.task.noteStart || 0, c.task.notes.length) }; }
     // lịch sử bị cắt giữa chừng → bỏ tin công cụ mồ côi ở đầu
     while (S.msgs.length && S.msgs[0].role !== 'user') S.msgs.shift();
+    // mã đoạn chat + giờ của từng tin (để Văn Phòng AI biết tin nào đã có) – bản cũ chưa có thì gán 1 lần rồi lưu
+    let fixed = false;
+    if (!(c && c.chatId)) { S.chatId = newChatId(); fixed = true; } else S.chatId = c.chatId;
+    const base = Date.now() - S.view.length * 1000;
+    S.view.forEach((v, i) => { if (!v.ts) { v.ts = base + i * 1000; fixed = true; } });
+    if (fixed) save();
     renderAll();
+    syncVP();
   }
-  $('#newChat').addEventListener('click', () => { if (S.running) stop(); S.msgs = []; S.view = []; S.task = { plan: [], notes: [], noteStart: 0 }; save(); renderAll(); $('#input').focus(); });
+  $('#newChat').addEventListener('click', () => { if (S.running) stop(); S.msgs = []; S.view = []; S.chatId = newChatId(); S.task = { plan: [], notes: [], noteStart: 0 }; save(); renderAll(); $('#input').focus(); });
   $('#settings').addEventListener('click', () => chrome.runtime.openOptionsPage());
 
   // ---------- lời dặn cho AI ----------
@@ -473,10 +481,10 @@
       S.task.noteStart = S.task.notes.length;
     }
     S.msgs.push({ role: 'user', content: imgs.length ? [{ type: 'text', text: body }, ...imgs.map((url) => ({ type: 'image_url', image_url: { url } }))] : body });
-    const uv = { role: 'user', text, skill, imgs };
+    const now = Date.now(); const uv = { role: 'user', text, skill, imgs, ts: Math.max(now, ((S.view[S.view.length - 1] || {}).ts || 0) + 1) };
     if (!S.view.length) box().replaceChildren();
     S.view.push(uv); box().append(renderUser(uv)); toEnd(true);
-    const bv = { role: 'bot', steps: [], md: '', err: '', sugg: [] }; S.view.push(bv);
+    const bv = { role: 'bot', steps: [], md: '', err: '', sugg: [], ts: uv.ts + 1 }; S.view.push(bv);
     const view = botView(bv); box().append(view.node); toEnd();
     await work(view);
   }
@@ -589,7 +597,7 @@
     } finally {
       S.stepInfo = null;
       if (!S.stopped && said.trim()) view.feedback(ask, said, workSteps);
-      S.running = false; S.abort = null; setRunning(false); SimiTools.detach(); save(); lobbyStatus(false);
+      S.running = false; S.abort = null; setRunning(false); SimiTools.detach(); save(); lobbyStatus(false); syncVP();
     }
   }
   function stop() { S.stopped = true; if (S.abort) S.abort.abort(); }
@@ -723,10 +731,55 @@
   }
   addEventListener('pagehide', lobbyDisconnect);
 
+  // ---------- gửi đoạn chat về Văn Phòng AI trên cùng máy (hiện ở tab Chat, nhóm "Từ SIMI cho Chrome") ----------
+  // Văn Phòng AI mở cổng 127.0.0.1 và ghi cổng + mã bí mật vào vp-link.json trong thư mục extension này.
+  // App chưa mở → giữ lại (tối đa 10 đoạn), lần sau gửi bù. Chỉ gửi chữ (câu hỏi + câu trả lời), không gửi ảnh.
+  function vpPayload() {
+    const msgs = S.view.map((v) => (v.role === 'user'
+      ? { role: 'user', text: ((v.skill ? '/' + v.skill + ' ' : '') + (v.text || '') + (v.imgs && v.imgs.length ? ' [kèm ảnh]' : '')).trim(), ts: v.ts || 0 }
+      : { role: 'assistant', text: v.md || '', err: v.err || '', ts: v.ts || 0 })).filter((m) => m.ts && (m.text || m.err));
+    if (!S.chatId || !msgs.some((m) => m.role === 'assistant')) return null;
+    const first = (msgs.find((m) => m.role === 'user') || {}).text || '';
+    return { id: S.chatId, title: first.replace(/\s+/g, ' ').slice(0, 60), model: S.model || '', updatedAt: Date.now(), msgs };
+  }
+  async function vpLink() {
+    try {
+      const r = await fetch(chrome.runtime.getURL('vp-link.json') + '?t=' + Date.now(), { cache: 'no-store' });
+      const j = r.ok ? await r.json() : null;
+      return j && j.port && j.token ? j : null;
+    } catch { return null; } // máy chưa có Văn Phòng AI
+  }
+  let vpBusy = null;
+  function syncVP() {
+    if (!S.syncVP) return Promise.resolve();
+    const go = async () => {
+      const box = (await chrome.storage.local.get('simiVpOutbox')).simiVpOutbox || {};
+      const p = vpPayload(); if (p) box[p.id] = p;
+      const ids = Object.keys(box).sort((a, b) => (box[b].updatedAt || 0) - (box[a].updatedAt || 0)).slice(0, 10);
+      if (!ids.length) return;
+      const link = await vpLink();
+      const left = {};
+      for (const id of ids) {
+        let done = false;
+        if (link) {
+          try {
+            const r = await fetch('http://127.0.0.1:' + link.port + '/v1/chrome-chat', { method: 'POST', headers: { 'content-type': 'application/json', 'x-vp-token': link.token }, body: JSON.stringify(box[id]), signal: AbortSignal.timeout(6000) });
+            done = r.ok || r.status === 400; // 400 = dữ liệu hỏng, gửi lại cũng vậy
+          } catch { /* app đang tắt */ }
+        }
+        if (!done) left[id] = box[id];
+      }
+      await chrome.storage.local.set({ simiVpOutbox: left });
+    };
+    vpBusy = (vpBusy || Promise.resolve()).then(go, go).catch(() => {});
+    return vpBusy;
+  }
+
   // ---------- khởi động ----------
   chrome.storage.local.get('simiSettings').then(({ simiSettings }) => {
     if (simiSettings && simiSettings.autoAllow === false) S.autoAllow = false;
     S.showOnline = !(simiSettings && simiSettings.showOnline === false);
+    S.syncVP = !(simiSettings && simiSettings.syncVP === false);
     refreshTab(); lobbyConnect();
   });
   chrome.storage.onChanged.addListener((ch) => {
@@ -735,6 +788,7 @@
       const nv = ch.simiSettings.newValue || {};
       S.autoAllow = nv.autoAllow !== false; refreshTab();
       S.showOnline = nv.showOnline !== false; if (S.showOnline) { LB.stop = false; lobbyConnect(); } else lobbyDisconnect();
+      S.syncVP = nv.syncVP !== false;
     }
     if (ch.simiConfig) { LB.stop = false; lobbyDisconnect(); lobbyConnect(); }
   });
