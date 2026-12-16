@@ -66,3 +66,17 @@ hoặc báo thiếu Node.js/Python, báo user nhờ IT, không tự cài thêm.
 For an ordinary user, report progress and the result in natural language. Do not
 show the command, tool/function-call syntax, `<tool_call>` markup, key values or the
 full installer log in the chat response.
+
+## Xong khi
+
+- Lệnh cập nhật chạy xong và báo kết quả (đã cập nhật gì / đã là bản mới nhất); cần khởi động lại Codex hay Văn Phòng AI thì nói rõ.
+
+## Tự kiểm tra
+
+- Đọc dòng kết quả cuối của lệnh: có lỗi tải / quyền thì báo đúng lỗi, không báo "xong".
+- Skill / công cụ báo thiếu ban đầu nay đã có (kiểm tra file tồn tại).
+
+## Ví dụ
+
+1. User gõ "UPDATESIMI" → chạy đúng 1 lệnh cập nhật (có quyền mạng) → báo kết quả.
+2. Skill tạo ảnh báo thiếu công cụ → chạy cập nhật → báo user thử lại yêu cầu.

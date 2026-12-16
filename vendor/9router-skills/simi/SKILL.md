@@ -68,3 +68,18 @@ Chọn skill đã được installer cài cục bộ theo nhu cầu:
 | Link Shopee/Lazada/TikTok/Facebook/SharePoint, trang đã đăng nhập | `simi-trinh-duyet` |
 | Đọc và phân tích PDF cục bộ | `simi-doc-pdf` |
 | Cài phần mềm, runtime hoặc dependency | `simi-cai-dat` |
+
+## Xong khi
+
+- Đã chọn đúng 1 skill / công cụ SIMI cho việc user cần và làm xong theo phần "Xong khi" của skill đó.
+- Không có năng lực phù hợp hoặc bị 403: báo ngắn, không tự cấp quyền hay gọi 9Router trực tiếp.
+
+## Tự kiểm tra
+
+- Dùng công cụ MCP `simi_browser` (web_search, web_fetch, image_generate, audio_transcribe…) trước khối lệnh `ltn-9router`.
+- Kết quả cho user là ngôn ngữ tự nhiên + file / link, không có JSON, lệnh hay key.
+
+## Ví dụ
+
+1. "Simi tìm giúp tin mới về thuế TNCN" → `simi-tim-kiem-web`.
+2. "Simi vẽ banner Tết" → `simi-tao-anh`; "chép lời file ghi âm" → `simi-chep-loi`.

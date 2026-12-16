@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { Readable } from "node:stream";
 import { resolve } from "node:path";
 import { readFile } from "node:fs/promises";
+import { readdirSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { config, loadTeams } from "./config.mjs";
 import { authenticatePrincipal } from "./auth.mjs";
@@ -39,6 +40,7 @@ import { isOutsideControlPrincipal } from "./principal-control.mjs";
 import { applyReasoningPolicy } from "./reasoning-policy.mjs";
 import { budgetChanged, budgetResponsesPayload } from "./request-budget.mjs";
 import { createStageTimer } from "./stage-timer.mjs";
+import { mediaTimings } from "./media-timings.mjs";
 import { acquireHeavy, heavyBytes } from "./fair-queue.mjs";
 import { TOOL_GROUPS_HINT, currentUserText, enforceByteBudget, selectToolGroups, trimChanged, trimConfig, trimHistory } from "./payload-trim.mjs";
 import { createSseNamespaceRestorer, flattenNamespaceTools, restoreNamespaceCalls } from "./tool-namespaces.mjs";
@@ -178,6 +180,13 @@ const managedSkillPaths = new Map(managedSkillNames.map((name) => [
   `/install/skills/${name}/SKILL.md`,
   fileURLToPath(new URL(`../vendor/9router-skills/${name}/SKILL.md`, import.meta.url))
 ]));
+// tài liệu đọc khi cần của skill (vd khối lệnh dự phòng dài): skills/<tên>/references/*.md – SKILL.md giữ ngắn
+for (const name of managedSkillNames) {
+  const dir = fileURLToPath(new URL(`../vendor/9router-skills/${name}/references/`, import.meta.url));
+  let files = [];
+  try { files = readdirSync(dir).filter((file) => /^[\w.-]+\.md$/.test(file)).sort(); } catch { files = []; }
+  for (const file of files) managedSkillPaths.set(`/install/skills/${name}/references/${file}`, resolve(dir, file));
+}
 
 // SIMI cho Chrome (thư mục browser-extension): file bộ cài tải về và bộ tự cập nhật giữ mới trên máy nhân viên.
 // simi-config.js / bridge-config.js do bộ cài ghi riêng cho từng máy (key, token) nên không nằm trong danh sách.
@@ -635,6 +644,7 @@ async function proxyCapability(req, res, rawKey, principal, id, upstreamPath) {
   let body = req.method === "GET"
     ? undefined
     : await readBody(req, config.maxCapabilityBodyBytes);
+  const bodyReadMs = Date.now() - startedAt;
   const connectionId = String(req.headers["x-connection-id"] || "").trim();
   if (comboChecked) {
     // Messages does not participate in Codex quota reservations. Keep limited_daily
@@ -678,6 +688,7 @@ async function proxyCapability(req, res, rawKey, principal, id, upstreamPath) {
   };
 
   let upstream;
+  const upstreamAt = Date.now();
   try {
     upstream = await upstreamFetch(upstreamPath, {
       method: req.method,
@@ -697,6 +708,7 @@ async function proxyCapability(req, res, rawKey, principal, id, upstreamPath) {
     return;
   }
 
+  const upstreamHeadersMs = Date.now() - upstreamAt;
   let captured;
   if (keepAlive) {
     try { captured = Buffer.from(await upstream.arrayBuffer()); } catch (error) {
@@ -743,7 +755,8 @@ async function proxyCapability(req, res, rawKey, principal, id, upstreamPath) {
     path: upstreamPath.split("?")[0],
     status: upstream.status,
     latencyMs: Date.now() - startedAt,
-    ...(listing ? listing : {})
+    ...(listing ? listing : {}),
+    ...mediaTimings(upstreamPath, body, captured, { bodyReadMs, upstreamHeadersMs, keepAlive })
   });
 }
 

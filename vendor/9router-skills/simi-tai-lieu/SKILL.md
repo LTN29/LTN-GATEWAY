@@ -1,6 +1,6 @@
 ---
 name: simi-tai-lieu
-description: Đọc, sửa và tạo mới file Word (.docx), Excel (.xlsx/.xlsm), PDF, CSV cục bộ bằng công cụ tài liệu đã cài, giữ đúng font tiếng Việt. Dùng cho tài liệu công việc, bảng tính và PDF; file code dùng công cụ project của Codex.
+description: Đọc, sửa và tạo mới file Word (.docx), Excel (.xlsx/.xlsm), PDF, CSV cục bộ bằng công cụ tài liệu đã cài, giữ đúng font tiếng Việt. Dùng cho tài liệu công việc, bảng tính và PDF; file code dùng công cụ project của Codex. Dùng khi user nhờ đọc, sửa, tạo hoặc kiểm tra file Word, Excel, PDF, CSV trên máy.
 ---
 
 # Simi - Tài liệu công việc
@@ -95,3 +95,18 @@ editing a downloaded copy does not update SharePoint automatically.
 For source code or plain text, use Codex's native file/search/patch tools: locate
 the relevant file, read the needed section, apply a focused edit, and check the
 change. Do not invoke a second AI through the Gateway for an ordinary local edit.
+
+## Xong khi
+
+- File kết quả lưu đúng định dạng user cần (file mới, không ghi đè bản gốc trừ khi user yêu cầu), mở được, tiếng Việt không lỗi font.
+- Trả lời 1–2 câu: đã làm gì + đường dẫn file; số liệu quan trọng nêu ngắn.
+
+## Tự kiểm tra
+
+- Đọc lại file vừa ghi bằng công cụ tài liệu: đúng sheet / đoạn đã sửa, công thức không lỗi, số dòng khớp.
+- So sánh với file gốc: phần không yêu cầu sửa giữ nguyên.
+
+## Ví dụ
+
+1. "tính tổng cột Doanh thu trong bao-cao.xlsx và tô vàng dòng âm" → đọc sheet → sửa → lưu `bao-cao-da-sua.xlsx` → đọc lại kiểm tra.
+2. "soạn công văn xin nghỉ phép thành file Word" → tạo `.docx` font tiếng Việt chuẩn → trả đường dẫn.

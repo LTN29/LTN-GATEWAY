@@ -42,3 +42,18 @@ PowerShell: dùng `npm.cmd`/`npx.cmd` nếu npm.ps1 bị ExecutionPolicy chặn.
 Không đổi ExecutionPolicy hoặc yêu cầu Administrator chỉ để chạy npm.
 Gateway web API 403 là thiếu quyền tính năng; dùng nguồn/tool chính thức đã
 được cấp quyền nếu có, không retry qua endpoint quản trị để né giới hạn.
+
+## Xong khi
+
+- Lệnh / thư viện cần cài chạy được: chạy lệnh kiểm tra phiên bản (vd `node -v`, `python -c "import x"`) thấy kết quả đúng.
+- Báo user 1–3 dòng: đã cài gì, phiên bản, cách dùng tiếp; cài không được thì nêu bước còn thiếu user phải tự làm (quyền admin, tải file…).
+
+## Tự kiểm tra
+
+- Sau khi cài luôn chạy lại đúng lệnh / import đã lỗi ban đầu; còn lỗi thì đọc lỗi mới, không cài chồng thêm gói khác loại.
+- Không báo "đã cài" khi chưa có lệnh kiểm tra thành công.
+
+## Ví dụ
+
+1. "máy báo thiếu module openpyxl" → `python -m pip install openpyxl` (đúng Python đang dùng) → `python -c "import openpyxl; print(openpyxl.__version__)"` → báo phiên bản.
+2. "cài giúp ffmpeg" trên Windows → winget / file user đã tải → `ffmpeg -version` → báo đã cài và đường dẫn.

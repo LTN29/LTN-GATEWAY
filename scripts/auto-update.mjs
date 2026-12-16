@@ -35,7 +35,7 @@ function allowedGateway(url) {
 // Only these locations under CODEX_HOME may be written.
 export function safeTarget(home, target) {
   if (typeof target !== "string" || !target || target.includes("\0")) return null;
-  if (!/^(?:[\w.-]+\.(?:mjs|py)|tools\/[\w.-]+\.(?:mjs|py)|skills\/[\w-]+\/SKILL\.md|browser-extension\/[\w.-]+\.(?:js|json|html|css|png))$/.test(target)) return null;
+  if (!/^(?:[\w.-]+\.(?:mjs|py)|tools\/[\w.-]+\.(?:mjs|py)|skills\/[\w-]+\/(?:SKILL|references\/[\w.-]+)\.md|browser-extension\/[\w.-]+\.(?:js|json|html|css|png))$/.test(target)) return null;
   const full = resolve(home, ...target.split("/"));
   return full.startsWith(home + sep) ? full : null;
 }
@@ -100,7 +100,8 @@ async function applyFiles(manifest, status) {
       continue;
     }
     // Never install skills the user removed or never had; core tools are always kept current.
-    if (file.target.startsWith("skills/") && !existsSync(dirname(path))) continue;
+    // (tài liệu kèm skill – skills/<tên>/references/*.md – đi theo thư mục skill, thư mục references tự tạo)
+    if (file.target.startsWith("skills/") && !existsSync(resolve(codexHome, "skills", file.target.split("/")[1]))) continue;
     // SIMI cho Chrome: chỉ cập nhật máy đã có thư mục extension (extension tự nạp lại khi thấy bản mới)
     if (file.target.startsWith("browser-extension/") && !existsSync(dirname(path))) continue;
     if (localHash(path) === file.sha256) continue;

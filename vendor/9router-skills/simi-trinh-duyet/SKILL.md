@@ -268,3 +268,18 @@ and distinguish any price/account-specific fields that were not available.
 are read-only. Clicking, typing and submitting are done only with
 `browser_snapshot` + `browser_act` (section "Thao tác trên trang"); never claim
 an action happened unless `browser_act` reported it.
+
+## Xong khi
+
+- Đọc: đã lấy đúng dữ liệu trên trang (đã đăng nhập nếu cần) và trả lời kèm link trang.
+- Thao tác: trang hiện đúng trạng thái sau khi làm (đã lưu / đã đăng / form đã điền), đã báo user; bước gửi / đăng / thanh toán chỉ làm khi user xác nhận.
+
+## Tự kiểm tra
+
+- Sau mỗi thao tác quan trọng đọc lại trang (snapshot) xem đã đổi đúng chưa, không dựa vào việc "đã bấm".
+- Gặp đăng nhập, OTP, CAPTCHA: dừng và nhờ user tự làm, không tự nhập mật khẩu hay tìm cách né.
+
+## Ví dụ
+
+1. "đọc giá và số đã bán của link Shopee này" → mở bằng trình duyệt SIMI → `browser_snapshot` / đọc trang → trả số liệu + link.
+2. "sửa tiêu đề bài đăng trên trang quản trị thành ..." → mở trang → `browser_act` điền → hỏi xác nhận trước khi bấm Lưu → đọc lại trang xác nhận đã đổi.

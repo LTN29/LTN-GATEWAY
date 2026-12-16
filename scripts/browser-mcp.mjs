@@ -1,6 +1,6 @@
 import { execFile, spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, unlink, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, resolve as resolvePath } from "node:path";
 import readline from "node:readline";
@@ -50,19 +50,23 @@ const GATEWAY_TOOLS = [
   },
   {
     name: "image_generate",
-    description: "Tạo ảnh mới, hoặc sửa ảnh khi phải VẼ nội dung mới (đổi nền / bối cảnh, thêm bớt vật thể, tách nền ảnh chụp người / sản phẩm, đổi phong cách, outpaint, ghép nhiều ảnh) bằng model ảnh qua SIMI Gateway – tự chọn model theo model chat đang dùng, tự dự phòng, lưu file về máy. Chỉnh có quy tắc trên ảnh có sẵn (đổi màu chữ / logo, xoá nền logo nền trơn, làm nét, cắt, xoay, chỉnh sáng) thì dùng image_retouch – nhanh và giữ đúng chi tiết hơn. Chất lượng cao theo mặc định; sửa ảnh tự giữ đúng tỉ lệ khung và chi tiết ảnh gốc. Gọi MỘT lần cho mỗi yêu cầu, gọi ngay không thử cách khác trước; ok:true thì hiển thị ảnh bằng giá trị show và trả lời 1–2 câu rồi kết thúc – không tạo lại, không kể prompt / model / tham số.",
+    description: "Tạo ảnh mới, hoặc sửa ảnh khi phải VẼ nội dung mới (đổi màu sản phẩm có bóng đổ, đổi nền / bối cảnh, thêm bớt vật thể, tách nền ảnh chụp, đổi phong cách, outpaint, ghép nhiều ảnh) bằng model ảnh qua SIMI Gateway – tự chọn model theo model chat đang dùng, tự dự phòng, lưu file về máy, TỰ KIỂM TRA ảnh (chữ / logo / bố cục) và báo kết quả bằng chữ. Chỉnh có quy tắc trên ảnh có sẵn (đổi màu chữ / logo phẳng, xoá nền logo nền trơn, làm nét, cắt, xoay, chỉnh sáng) thì dùng image_retouch – nhanh và giữ đúng chi tiết hơn. Chọn task cho việc hay gặp (công cụ tự thêm phần 'giữ nguyên gì'), chữ phải giữ / phải in thì đưa vào keep_text. Gọi MỘT lần cho mỗi yêu cầu, gọi ngay không thử cách khác trước; ok:true thì hiển thị ảnh bằng giá trị show và trả lời 1–2 câu kèm kết quả check rồi kết thúc – KHÔNG mở / xem lại ảnh (đã tự kiểm tra), không tạo lại, không kể prompt / model / tham số.",
     annotations: { readOnlyHint: false, openWorldHint: true, title: "Tạo ảnh" },
     inputSchema: {
       type: "object",
       properties: {
-        prompt: { type: "string", description: "Prompt chi tiết, viết bằng tiếng Anh cho model ảnh hiểu tốt nhất: chủ thể + hành động, bối cảnh, bố cục / góc máy, phong cách (ảnh chụp thật, 3D, minh hoạ phẳng…), ánh sáng, bảng màu, chất lượng (sharp, high detail), điều cần tránh. Chữ cần in trong ảnh: giữ nguyên tiếng Việt có dấu, đặt trong ngoặc kép, càng ngắn càng tốt. Sửa ảnh: nói rõ giữ nguyên gì, đổi gì." },
+        prompt: { type: "string", description: "Viết bằng tiếng Anh cho model ảnh hiểu tốt nhất. Có task: chỉ cần tả phần thay đổi / nội dung (mẫu của task tự thêm phần giữ nguyên). Không task: chủ thể + hành động, bối cảnh, bố cục / góc máy, phong cách, ánh sáng, bảng màu, điều cần tránh. Chữ cần in trong ảnh: giữ nguyên tiếng Việt có dấu, đặt trong ngoặc kép, càng ngắn càng tốt." },
+        task: { type: "string", enum: ["recolor", "edit", "background", "remove_background", "banner", "character"], description: "Mẫu lệnh cố định cho việc hay gặp: recolor = đổi màu sản phẩm / vật (giữ chữ, logo, bố cục); edit = sửa chi tiết khác; background = thay nền giữ chủ thể; remove_background = tách nền trong suốt; banner = banner / poster có chữ; character = nhân vật. Ba task đầu + remove_background là sửa ảnh (cần source_path). Bỏ trống = tự do theo prompt." },
+        keep_text: { type: "array", items: { type: "string" }, maxItems: 8, description: "Các dòng chữ / tên logo phải giữ nguyên (sửa ảnh) hoặc phải in đúng (tạo ảnh), đúng từng ký tự có dấu, vd [\"MÁY HÚT BỤI UQ Q5\", \"Giá: 2.490.000đ\"]. Dùng để dặn model ảnh và để tự kiểm tra." },
+        tier: { type: "string", enum: ["preview", "balanced", "final"], description: "Bỏ trống = balanced (mặc định, tự kiểm tra khi sửa ảnh / có chữ). preview: bản nháp xem nhanh, không tự kiểm tra. final: bản giao in ấn / đăng chính thức – luôn tự kiểm tra, sai thì tự làm lại 1 lần (lâu hơn)." },
+        variants: { type: "integer", minimum: 1, maximum: 4, description: "Số phương án vẽ song song (mặc định 1). Chỉ >1 khi người dùng xin nhiều phương án để chọn – mỗi phương án tốn thêm 1 lượt ảnh." },
         mode: { type: "string", enum: ["generate", "edit"], default: "generate" },
         source_path: { type: "string", description: "edit: đường dẫn ảnh gốc cần sửa." },
         ref_paths: { type: "array", items: { type: "string" }, maxItems: 3, description: "edit: ảnh tham chiếu thêm (tối đa 3) – vd ảnh sản phẩm / logo phải giữ đúng, ảnh người mẫu, ảnh phong cách. Prompt nói rõ mỗi ảnh dùng để làm gì." },
         output_path: { type: "string", description: "Nơi lưu ảnh: đường dẫn tuyệt đối trong thư mục làm việc của đoạn chat, ví dụ <thư mục làm việc>/outputs/banner-tet.png. Tên mới cho mỗi lần, không ghi đè." },
         size: { type: "string", enum: ["1024x1024", "1024x1536", "1536x1024"], description: "Vuông / dọc / ngang theo mục đích (bài đăng vuông, poster / story dọc, banner / slide ngang). Sửa ảnh: bỏ trống – tự lấy theo tỉ lệ ảnh gốc." },
         transparent_background: { type: "boolean", description: "edit: true khi cần kết quả nền trong suốt (tách nền ảnh chụp người / sản phẩm). Chỉ model gpt-image hỗ trợ; output_path đuôi .png." },
-        quality: { type: "string", enum: ["high", "medium"], description: "Bỏ trống = high (đẹp, chi tiết – dùng cho ảnh giao người dùng). medium: nhanh hơn, chỉ khi người dùng cần bản nháp / cần gấp." },
+        quality: { type: "string", enum: ["high", "medium", "low"], description: "Thường bỏ trống (theo tier). Chỉ đặt khi người dùng nói rõ mức chất lượng." },
         chat_model: { type: "string", description: "ID model chat đang dùng (để chọn model ảnh cùng hãng)." },
         model: { type: "string", description: "Model ảnh người dùng chỉ định đích danh (thường bỏ trống)." }
       },
@@ -1042,30 +1046,162 @@ async function loadImageSource(src) {
   return { url: `data:${mime};base64,${bytes.toString("base64")}`, dim };
 }
 
-async function imageGenerate(args = {}) {
-  const prompt = String(args.prompt || "").trim();
-  if (!prompt) throw new Error("Thiếu mô tả ảnh (prompt).");
-  const mode = args.mode === "edit" ? "edit" : "generate";
+// ---------- mức ảnh, mẫu lệnh cố định, tự kiểm tra ----------
+// Đo thật 17/12 (tài khoản ChatGPT qua 9Router): quality high / medium / low gần như cùng thời gian (22–42 giây), nên
+// "nhanh" không đến từ hạ chất lượng mà từ bớt vòng AI (không mở lại ảnh), dự phòng sớm hơn và tự kiểm tra bằng 1 lần gọi nhỏ.
+// preview  : nháp nhanh – chất lượng thấp (rẻ hơn / nhanh hơn ở nhà cung cấp tính theo chất lượng), không tự kiểm tra
+// balanced : mặc định – chất lượng như trước (LTN_IMAGE_QUALITY, mặc định high), tự kiểm tra khi sửa ảnh / có chữ
+// final    : bản giao – chất lượng cao, luôn tự kiểm tra, sai thì tự làm lại 1 lần
+const IMAGE_TIER_NAMES = ["preview", "balanced", "final"];
+const IMAGE_TIER_DEFAULT = IMAGE_TIER_NAMES.includes(process.env.LTN_IMAGE_TIER) ? process.env.LTN_IMAGE_TIER : "balanced";
+const IMAGE_SELF_CHECK = String(process.env.LTN_IMAGE_SELF_CHECK || "auto").toLowerCase(); // auto | 1/on | 0/off
+const IMAGE_CHECK_TIMEOUT_MS = Number(process.env.LTN_IMAGE_CHECK_TIMEOUT_MS) || 30_000;
+const IMAGE_LOG = process.env.LTN_IMAGE_LOG !== "0";
+const IMAGE_LOG_PATH = process.env.LTN_IMAGE_LOG_PATH || join(codexHome, "logs", "simi-image.jsonl");
+// chờ model đầu bao lâu rồi mới chạy thêm model dự phòng (khác tài khoản) song song: ảnh thường mất 20–42 giây (đo 17/12),
+// chạy thêm sớm hơn chỉ tốn lượt mà không nhanh hơn
+const IMAGE_HEDGE_MS = Number(process.env.LTN_IMAGE_HEDGE_MS) || 60_000;
+function tierSettings(tier) {
+  if (tier === "preview") return { quality: "low", hedgeMs: IMAGE_HEDGE_MS, check: false, retry: 0 };
+  if (tier === "final") return { quality: "high", hedgeMs: IMAGE_HEDGE_MS, check: true, retry: 1 };
+  return { quality: IMAGE_QUALITY, hedgeMs: IMAGE_HEDGE_MS, check: "auto", retry: 0 };
+}
+
+// Mẫu lệnh cố định đã thử cho từng việc hay gặp – AI chỉ cần tả phần thay đổi; mẫu tự thêm phần "giữ nguyên gì".
+const IMAGE_TASKS = {
+  recolor: { mode: "edit", text: (p) => `Recolor only what is described below. Keep everything else identical to the source image: composition, framing, background, lighting, shadows, reflections, product shape and small details, and every text and logo letter-for-letter (same font, color, size, position). Change: ${p}` },
+  edit: { mode: "edit", text: (p) => `Edit the source image as described below. Keep everything not mentioned identical: composition, framing, faces, product details, background, and every text and logo letter-for-letter. Change: ${p}` },
+  background: { mode: "edit", text: (p) => `Replace only the background as described below. Keep the main subject exactly as in the source image: shape, colors, edges, texture, and every text and logo on it letter-for-letter; match the new lighting and add a natural contact shadow. New background: ${p}` },
+  remove_background: { mode: "edit", transparent: true, text: (p) => `Remove the background completely and output only the main subject on a fully transparent background with clean, natural edges (hair and fine details kept). Keep the subject identical to the source image.${p ? ` ${p}` : ""}` },
+  banner: { mode: "generate", text: (p) => `Design a professional marketing banner. ${p} Every text in quotes must be printed exactly as written, letter-for-letter with correct Vietnamese diacritics, large and legible; clear visual hierarchy, generous safe margins, no extra text.` },
+  character: { mode: "generate", text: (p) => `Character illustration. ${p} Consistent proportions, clean silhouette, expressive face, correct hands; simple background unless described.` }
+};
+function buildImagePrompt({ prompt, task, keepText = [], mode }) {
+  let text = IMAGE_TASKS[task] ? IMAGE_TASKS[task].text(prompt) : prompt;
+  if (keepText.length) {
+    const list = keepText.map((item) => `"${item}"`).join(", ");
+    text += mode === "edit"
+      ? `\n\nThese texts must stay exactly the same, letter-for-letter with Vietnamese diacritics, same font, color and position: ${list}.`
+      : `\n\nPrint these texts exactly, letter-for-letter with correct Vietnamese diacritics: ${list}. No other text.`;
+  }
+  return text;
+}
+function wantCheck(setting, { mode, task, keepText }) {
+  if (/^(0|off|false|no)$/.test(IMAGE_SELF_CHECK)) return false;
+  if (/^(1|on|true|yes|always)$/.test(IMAGE_SELF_CHECK)) return true;
+  if (setting !== "auto") return !!setting;
+  return mode === "edit" || keepText.length > 0 || task === "banner";
+}
+
+// ảnh nhỏ (cạnh 768px, JPEG) cho bước tự kiểm tra – gửi ảnh gốc 1–2 MB làm chậm thêm vài giây mà model chấm vẫn tự thu nhỏ
+async function checkThumb(path) {
+  try {
+    const out = join(tmpdir(), `simi-check-${process.pid}-${Date.now()}-${Math.round(Math.random() * 1e6)}.jpg`);
+    await imageRetouch({ source_path: path, output_path: out, ops: [{ op: "resize", width: 768 }] }, { install: false });
+    const bytes = await readFile(out);
+    await unlink(out).catch(() => {});
+    if (bytes.length > 500) return `data:image/jpeg;base64,${bytes.toString("base64")}`;
+  } catch { /* máy thiếu Pillow / script chỉnh ảnh → gửi ảnh gốc */ }
+  const bytes = await readFile(path);
+  const type = imageSize(bytes)?.type || "png";
+  return `data:image/${type === "jpg" ? "jpeg" : type};base64,${bytes.toString("base64")}`;
+}
+export function parseCheckAnswer(text) {
+  const match = String(text || "").match(/\{[\s\S]*\}/);
+  if (!match) return null;
+  let raw;
+  try { raw = JSON.parse(match[0]); } catch { return null; }
+  const flag = (value) => (value === true || value === false ? value : null);
+  const result = {
+    text_ok: flag(raw.text_ok), layout_ok: flag(raw.layout_ok), change_ok: flag(raw.change_ok),
+    text_issues: (Array.isArray(raw.text_issues) ? raw.text_issues : []).map((item) => String(item).slice(0, 160)).slice(0, 6),
+    notes: String(raw.notes || "").slice(0, 300)
+  };
+  result.ok = [result.text_ok, result.layout_ok, result.change_ok].every((value) => value !== false);
+  return result;
+}
+// 1 lần gọi nhỏ tới model nhìn được ảnh (mặc định chính model chat người dùng đang chọn): so ảnh gốc – ảnh kết quả,
+// trả lời bằng chữ. Thay cho việc AI tự mở lại ảnh (mỗi lần mở là 1 vòng AI nữa và ảnh base64 nằm lại trong lịch sử chat).
+async function selfCheck({ chat, sourcePath, sourceThumb, resultPath, mode, prompt, keepText }) {
+  const model = process.env.LTN_IMAGE_CHECK_MODEL || chat;
+  const startedAt = Date.now();
+  if (!model) return { ok: null, skipped: "chưa biết model chat để kiểm tra", ms: 0 };
+  try {
+    const images = [...(sourcePath ? [(await sourceThumb) || await checkThumb(sourcePath)] : []), await checkThumb(resultPath)];
+    const ask = [
+      `You are a strict QA checker for an AI image ${mode === "edit" ? "edit" : "generation"}.`,
+      sourcePath ? "Image 1 is the ORIGINAL. Image 2 is the RESULT." : "The image is the RESULT.",
+      `Request: """${String(prompt).slice(0, 900)}"""`,
+      keepText.length
+        ? `Texts that must appear exactly (letter-for-letter, Vietnamese diacritics): ${keepText.map((item) => JSON.stringify(item)).join(", ")}.`
+        : sourcePath ? "Every text and logo in the original must stay identical unless the request changes it." : "",
+      `Check: text_ok = every required or original text and logo is present and spelled exactly (no missing, extra or garbled letters or diacritics); layout_ok = ${sourcePath ? "composition, background and everything the request does not mention are unchanged" : "the picture is clean, nothing broken or deformed"}; change_ok = the requested change or content is done correctly.`,
+      'Reply with ONE JSON object only: {"text_ok":true|false,"text_issues":["..."],"layout_ok":true|false,"change_ok":true|false,"notes":"one short sentence in Vietnamese"}'
+    ].filter(Boolean).join("\n");
+    // Chat Completions: model nào của Gateway cũng nhận (Claude / GPT / Gemini), 1 lần gọi ~3–4 giây (đo 17/12)
+    const payload = await gatewayCall("/chat/completions", { method: "POST", timeoutMs: IMAGE_CHECK_TIMEOUT_MS, body: {
+      model, stream: false, reasoning_effort: "low",
+      messages: [{ role: "user", content: [...images.map((url) => ({ type: "image_url", image_url: { url } })), { type: "text", text: ask }] }]
+    } });
+    const content = typeof payload === "string" ? payload : payload?.choices?.[0]?.message?.content;
+    const text = Array.isArray(content) ? content.map((part) => part?.text || "").join("") : String(content || "");
+    const parsed = parseCheckAnswer(text);
+    if (!parsed) return { ok: null, skipped: "model kiểm tra trả lời không đúng dạng", ms: Date.now() - startedAt };
+    return { ...parsed, ms: Date.now() - startedAt };
+  } catch (error) {
+    return { ok: null, skipped: `không tự kiểm tra được: ${String(error.message || error).slice(0, 120)}`, ms: Date.now() - startedAt };
+  }
+}
+
+async function writeImageLog(entry) {
+  if (!IMAGE_LOG) return;
+  try {
+    await mkdir(dirname(IMAGE_LOG_PATH), { recursive: true });
+    // giữ log nhỏ: quá 1 MB thì chuyển sang .1 (chỉ 1 bản cũ)
+    const size = await stat(IMAGE_LOG_PATH).then((info) => info.size, () => 0);
+    if (size > 1_000_000) await rename(IMAGE_LOG_PATH, `${IMAGE_LOG_PATH}.1`).catch(() => {});
+    await appendFile(IMAGE_LOG_PATH, `${JSON.stringify(entry)}\n`);
+  } catch { /* log không được thì thôi */ }
+}
+
+async function imageGenerate(args = {}, ctx = {}) {
+  const startedAt = Date.now();
+  const progress = typeof ctx.progress === "function" ? ctx.progress : () => {};
+  const timings = {};
+  const rawPrompt = String(args.prompt || "").trim();
+  const task = IMAGE_TASKS[args.task] ? args.task : "";
+  if (!rawPrompt && task !== "remove_background") throw new Error("Thiếu mô tả ảnh (prompt).");
+  const mode = args.mode === "edit" || IMAGE_TASKS[task]?.mode === "edit" ? "edit" : "generate";
+  const tier = IMAGE_TIER_NAMES.includes(args.tier) ? args.tier : IMAGE_TIER_DEFAULT;
+  const setting = tierSettings(tier);
+  const keepText = (Array.isArray(args.keep_text) ? args.keep_text : []).map((item) => String(item || "").trim()).filter(Boolean).slice(0, 8);
+  const variantCount = Math.max(1, Math.min(4, Math.round(Number(args.variants) || 1)));
+  const transparent = args.transparent_background === true || !!IMAGE_TASKS[task]?.transparent;
+  const prompt = buildImagePrompt({ prompt: rawPrompt, task, keepText, mode });
   const output = String(args.output_path || "").trim();
   if (!output) throw new Error("Thiếu output_path (nơi lưu ảnh).");
   let outPath = isAbsolute(output) ? output : resolvePath(process.cwd(), output);
   if (!/\.(png|jpe?g|webp)$/i.test(outPath)) outPath += ".png";
-  let source = null; let autoSize = ""; const refs = [];
+  if (transparent && /\.jpe?g$/i.test(outPath)) outPath = outPath.replace(/\.jpe?g$/i, ".png");
+  progress(mode === "edit" ? "Đang chuẩn bị ảnh gốc" : "Đang chuẩn bị", 0.03);
+  let source = null; let autoSize = ""; const refs = []; let sourcePath = ""; let uploadBytes = 0;
   if (mode === "edit") {
-    const src = String(args.source_path || "").trim();
-    if (!src || !existsSync(src)) throw new Error("Sửa ảnh cần source_path là ảnh có trên máy.");
-    const loaded = await loadImageSource(src);
-    source = loaded.url; const dim = loaded.dim;
+    sourcePath = String(args.source_path || "").trim();
+    if (!sourcePath || !existsSync(sourcePath)) throw new Error("Sửa ảnh cần source_path là ảnh có trên máy.");
+    const loaded = await loadImageSource(sourcePath);
+    source = loaded.url; const dim = loaded.dim; uploadBytes += source.length;
     for (const ref of (Array.isArray(args.ref_paths) ? args.ref_paths : []).slice(0, 3)) {
       const refPath = String(ref || "").trim();
       if (!refPath || !existsSync(refPath)) throw new Error(`Không thấy ảnh tham chiếu: ${refPath}`);
-      refs.push((await loadImageSource(refPath)).url);
+      refs.push((await loadImageSource(refPath)).url); uploadBytes += refs[refs.length - 1].length;
     }
     if (!args.size && dim) autoSize = sizeForRatio(dim.width, dim.height);
   }
+  timings.source_ms = Date.now() - startedAt;
   const size = args.size || autoSize;
-  const quality = /^(high|medium)$/.test(args.quality || "") ? args.quality : IMAGE_QUALITY;
-  const ids = (await discover("/models/image")).map((item) => item.id);
+  const quality = /^(high|medium|low)$/.test(args.quality || "") ? args.quality : setting.quality;
+  const modelsAt = Date.now();
+  const ids = await imageModelIds();
   if (!ids.length) throw new Error("Gateway chưa có model ảnh nào cho tài khoản này.");
   const chat = String(chatModelFromApp() || args.chat_model || chatModelFromConfig());
   let order = rankImageModels(ids, chat, args.model);
@@ -1090,10 +1226,10 @@ async function imageGenerate(args = {}) {
       return { ok: false, error: "Model ảnh hiện có chưa sửa được ảnh này.", advice: "Chỉnh chi tiết nhỏ thì dùng image_retouch; còn lại báo người dùng đổi model chat (vd GPT / Gemini) rồi thử lại. Không tự chuyển sang Muse – Muse chỉ dùng khi người dùng chọn skill Muse." };
     }
   }
+  timings.models_ms = Date.now() - modelsAt;
+  void saveImageModels(ids);
   await mkdir(dirname(outPath), { recursive: true });
-  const startedAt = Date.now();
   const tried = []; const errors = []; const skipPrefix = new Set();
-  const controllers = new Map();
   // Ứng viên: tối đa 2 model mỗi nhà cung cấp (3 model đầu thường cùng 1 tài khoản – tài khoản lỗi là hỏng cả 3),
   // chat GPT thì thêm đường "model chat tự tạo ảnh", rồi mới tới model tốt nhất của hãng khác.
   const prefixOf = (id) => (id.includes("/") ? id.split("/")[0] + "/" : id);
@@ -1108,30 +1244,30 @@ async function imageGenerate(args = {}) {
   // model ảnh GPT còn tốt → model chat tự tạo ảnh → model hãng khác / model GPT vừa bị đánh dấu lỗi
   const own = nativeId ? picked.filter((id) => FAMILY_IMAGE.gpt.test(id) && !bad[id]) : [];
   const candidates = nativeId ? [...own, nativeId, ...picked.filter((id) => !own.includes(id))].slice(0, 5) : picked.slice(0, 4);
-  const attempt = async (model) => {
+  const attempt = async (model, controllers, text) => {
     // tài khoản của nhà cung cấp này vừa báo không dùng được → bỏ qua model cùng tài khoản, khỏi chờ thêm
     if (!model.startsWith(NATIVE) && skipPrefix.has(prefixOf(model))) throw Object.assign(new Error("bỏ qua (cùng tài khoản vừa lỗi)"), { status: 409 });
     tried.push(model);
     const ac = new AbortController(); controllers.set(model, ac);
     if (model.startsWith(NATIVE)) {
-      try { return { model: `${chat} (model chat tự tạo ảnh)`, bytes: await nativeGptImage(chat, { prompt, source, refs, size, signal: ac.signal }) }; } catch (error) {
+      try { return { model: `${chat} (model chat tự tạo ảnh)`, bytes: await nativeGptImage(chat, { prompt: text, source, refs, size, signal: ac.signal }) }; } catch (error) {
         if (error.status === -1) throw error;
         errors.push({ model, error: String(error.message).slice(0, 200) });
         throw error;
       }
     }
-    // gpt-image: chất lượng cao như giao diện gốc của ChatGPT; sửa ảnh thêm input_fidelity để giữ đúng mặt người / logo / chữ của ảnh gốc
+    // gpt-image: chất lượng theo mức ảnh; sửa ảnh thêm input_fidelity để giữ đúng mặt người / logo / chữ của ảnh gốc
     // host_model: báo cho 9Router dùng CHÍNH model chat người dùng đang chọn làm model nền chạy công cụ vẽ ảnh
     // (9Router gốc cố định 1 tên model nền → model đó ngừng là hỏng mọi ảnh). 9Router chưa hỗ trợ thì bỏ qua trường này.
     const host = /^cx\//i.test(model) && /^cx\/[\w.-]+$/i.test(chat) && imageFamily(chat) === "gpt" && !/image/i.test(chat) ? chat.slice(3) : "";
-    const extras = /gpt-image/i.test(model) ? { quality, ...(source ? { input_fidelity: "high" } : {}), ...(source && args.transparent_background === true ? { background: "transparent" } : {}), ...(host ? { host_model: host } : {}) } : {};
+    const extras = /gpt-image/i.test(model) ? { quality, ...(source ? { input_fidelity: "high" } : {}), ...(source && transparent ? { background: "transparent" } : {}), ...(host ? { host_model: host } : {}) } : {};
     // 9Router: gpt-image qua tài khoản ChatGPT (cx/) tạo ảnh MỚI nhanh và ổn định nhất bằng đường Images gốc, nhưng chỉ khi
     // không kèm size (kèm size là rơi về đường vòng qua model chat nền – chậm, hay lỗi) → đưa tỉ lệ khung vào prompt
     const viaNative = !source && size && /^cx\//i.test(model);
     // Gemini: khổ ảnh chọn bằng tỉ lệ (aspect_ratio – bản qua Antigravity nhận), bản qua API key bỏ qua size → ghi thêm vào prompt
     const gemini = GEMINI_IMAGE.test(model);
     const hint = size && (viaNative || gemini) ? `\n\nOutput aspect ratio: ${SIZE_HINT[size] || size}.` : "";
-    const base = { model, prompt: prompt + hint, n: 1, ...(size && !viaNative ? { size } : {}), ...(gemini && ASPECT[size] ? { aspect_ratio: ASPECT[size] } : {}), ...(source ? { image: source } : {}), ...(refs.length ? { images: refs } : {}) };
+    const base = { model, prompt: text + hint, n: 1, ...(size && !viaNative ? { size } : {}), ...(gemini && ASPECT[size] ? { aspect_ratio: ASPECT[size] } : {}), ...(source ? { image: source } : {}), ...(refs.length ? { images: refs } : {}) };
     try {
       let payload;
       try {
@@ -1172,40 +1308,147 @@ async function imageGenerate(args = {}) {
       throw error;
     }
   };
-  try {
-    // model đầu chưa xong sau IMAGE_HEDGE_MS thì chạy luôn model kế tiếp song song, lấy ảnh nào xong trước
-    const { model, bytes } = await hedged(candidates, async (id) => {
-      try { return await attempt(id); } catch (error) {
+  // 1 ảnh (1 biến thể): model đầu chưa xong sau hedgeMs thì chạy luôn model kế tiếp song song, lấy ảnh nào xong trước
+  const drawOne = async (text) => {
+    const controllers = new Map();
+    const launchedAt = Date.now();
+    const result = await hedged(candidates, async (id) => {
+      try { return await attempt(id, controllers, text); } catch (error) {
         // không kết nối được Gateway (mạng chập chờn) → thử lại model đó 1 lần sau 3 giây
         if (error.status !== 0 || /không trả lời/.test(error.message)) throw error;
         await new Promise((resolve) => setTimeout(resolve, 3000));
-        return attempt(id);
+        return attempt(id, controllers, text);
       }
-    }, IMAGE_HEDGE_MS);
-    for (const [other, ac] of controllers) if (other !== model) ac.abort();
+    }, setting.hedgeMs, prefixOf);
+    for (const [other, ac] of controllers) if (other !== result.model) ac.abort();
+    return { ...result, ms: Date.now() - launchedAt, hedged: controllers.size > 1 };
+  };
+  const taken = new Set();
+  const save = async ({ bytes }, index) => {
     // đuôi file đúng với dữ liệu thật (model trả JPEG / WebP mà lưu .png thì nhiều app không mở được)
     const made = imageSize(bytes);
-    let finalPath = outPath;
-    if (made && !new RegExp(`\\.${made.type === "jpg" ? "jpe?g" : made.type}$`, "i").test(outPath)) finalPath = outPath.replace(/\.\w+$/, `.${made.type}`);
-    for (let n = 2; existsSync(finalPath); n += 1) finalPath = finalPath.replace(/(?:-\d+)?(\.\w+)$/, `-${n}$1`);
+    let finalPath = variantCount > 1 ? outPath.replace(/(\.\w+)$/, `-v${index + 1}$1`) : outPath;
+    if (made && !new RegExp(`\\.${made.type === "jpg" ? "jpe?g" : made.type}$`, "i").test(finalPath)) finalPath = finalPath.replace(/\.\w+$/, `.${made.type}`);
+    for (let n = 2; existsSync(finalPath) || taken.has(finalPath); n += 1) finalPath = finalPath.replace(/(?:-\d+)?(\.\w+)$/, `-${n}$1`);
+    taken.add(finalPath);
     await writeFile(finalPath, bytes);
-    return { __content: [{ type: "text", text: JSON.stringify({ ok: true, path: finalPath, model, ...(made?.width ? { width: made.width, height: made.height } : {}), seconds: Math.round((Date.now() - startedAt) / 1000), show: `![](${finalPath.replace(/\\/g, "/")})`, reply: "Hiển thị ảnh bằng show, viết 1–2 câu (đã làm gì; sửa ảnh thì nêu điểm khác ảnh gốc nếu có). Không tạo lại, không kể prompt / model / tham số." }) }] };
-  } catch (error) {
-    if (error.fatal) return { ok: false, status: error.status, error: error.message };
+    return { path: finalPath, width: made?.width || 0, height: made?.height || 0, bytes: bytes.length };
+  };
+  const doCheck = wantCheck(setting.check, { mode, task, keepText });
+  // ảnh nhỏ của ảnh gốc làm sẵn trong lúc chờ vẽ (bớt ~0,3 giây ở bước tự kiểm tra)
+  const sourceThumb = doCheck && sourcePath ? checkThumb(sourcePath).catch(() => null) : null;
+  const checkOne = (path, text) => selfCheck({ chat, sourcePath, sourceThumb, resultPath: path, mode, prompt: text, keepText });
+
+  // tiến độ thật cho client hỗ trợ MCP progress: đang vẽ được bao nhiêu giây
+  const drawAt = Date.now();
+  progress(variantCount > 1 ? `Đang vẽ ${variantCount} biến thể` : "Đang vẽ ảnh", 0.1);
+  const ticker = setInterval(() => {
+    const seconds = Math.round((Date.now() - drawAt) / 1000);
+    progress(`Đang vẽ ảnh… ${seconds} giây`, 0.1 + 0.7 * (1 - Math.exp(-seconds / 25)));
+  }, 3000);
+  let results;
+  try {
+    results = await Promise.allSettled(Array.from({ length: variantCount }, () => drawOne(prompt)));
+  } finally { clearInterval(ticker); }
+  timings.draw_ms = Date.now() - drawAt;
+  const drawn = results.filter((item) => item.status === "fulfilled").map((item) => item.value);
+  if (!drawn.length) {
+    const fatal = results.find((item) => item.reason?.fatal)?.reason;
+    timings.total_ms = Date.now() - startedAt;
+    await writeImageLog({ at: new Date().toISOString(), ok: false, tier, task: task || null, mode, variants: variantCount, tried: tried.length, upload_kb: Math.round(uploadBytes / 1024), timings, error: String((fatal || errors[0] || {}).message || errors[0]?.error || "all failed").slice(0, 120) });
+    if (fatal) return { ok: false, status: fatal.status, error: fatal.message };
     return {
       ok: false, error: "Các model ảnh đều lỗi", tried, errors,
       next: "",
       advice: "Báo người dùng thật ngắn: 1 câu lý do chính lấy từ errors (đừng liệt kê từng model) và gợi ý thử lại sau ít phút hoặc đổi model chat; không tự viết script / thử tiếp nhiều cách khác, không tự chuyển sang Muse."
     };
   }
-}
+  progress("Đang lưu ảnh", 0.84);
+  const saveAt = Date.now();
+  const saved = [];
+  for (const [index, item] of drawn.entries()) saved.push({ ...(await save(item, index)), model: item.model, draw_ms: item.ms, hedged: item.hedged });
+  timings.save_ms = Date.now() - saveAt;
 
-// chất lượng cao cần lâu hơn: chờ model tốt nhất 60 giây rồi mới chạy thêm model dự phòng song song
-const IMAGE_HEDGE_MS = Number(process.env.LTN_IMAGE_HEDGE_MS) || 60_000;
+  let checks = [];
+  let retried = false;
+  if (doCheck) {
+    progress("Đang tự kiểm tra ảnh", 0.9);
+    const checkAt = Date.now();
+    checks = await Promise.all(saved.map((item) => checkOne(item.path, prompt)));
+    // bản giao (final): ảnh duy nhất mà tự kiểm tra thấy sai → làm lại 1 lần, nói rõ chỗ sai cho model ảnh
+    if (setting.retry > 0 && saved.length === 1 && checks[0]?.ok === false) {
+      retried = true;
+      progress("Ảnh chưa đạt – đang làm lại 1 lần", 0.92);
+      const issues = [...(checks[0].text_issues || []), checks[0].notes].filter(Boolean).join("; ");
+      const fixText = `${prompt}\n\nIMPORTANT – the previous attempt had these problems, fix them: ${issues || "texts / details were not kept exactly"}.`;
+      try {
+        const again = await drawOne(fixText);
+        const item = { ...(await save(again, 1)), model: again.model, draw_ms: again.ms, hedged: again.hedged };
+        const check = await checkOne(item.path, fixText);
+        // lần 2 đạt → chỉ đưa ảnh mới; vẫn chưa đạt → đưa cả 2 để người dùng chọn (file lần 1 vẫn còn trên máy)
+        if (check.ok !== false) { saved.splice(0, saved.length, item); checks.splice(0, checks.length, check); }
+        else { saved.push(item); checks.push(check); }
+      } catch { /* làm lại không được → giữ ảnh đầu, báo kết quả kiểm tra */ }
+    }
+    timings.check_ms = Date.now() - checkAt;
+  }
+  timings.total_ms = Date.now() - startedAt;
+  progress("Xong", 1);
+  // ảnh nào qua kiểm tra thì đưa lên đầu
+  const ranked = saved.map((item, index) => ({ item, check: checks[index] || null }));
+  if (ranked.length > 1) ranked.sort((a, b) => Number(b.check?.ok === true) - Number(a.check?.ok === true));
+  const best = ranked[0];
+  const show = (path) => `![](${path.replace(/\\/g, "/")})`;
+  const checkOut = (check) => check ? (check.ok === null ? { ok: null, skipped: check.skipped } : { ok: check.ok, text_ok: check.text_ok, layout_ok: check.layout_ok, change_ok: check.change_ok, ...(check.text_issues?.length ? { text_issues: check.text_issues } : {}), notes: check.notes }) : undefined;
+  await writeImageLog({
+    at: new Date().toISOString(), ok: true, tier, task: task || null, mode, variants: variantCount, model: best.item.model,
+    tried: tried.length, hedged: saved.some((item) => item.hedged), retried, upload_kb: Math.round(uploadBytes / 1024),
+    out_kb: Math.round(best.item.bytes / 1024), timings,
+    check: best.check ? { ok: best.check.ok, text_ok: best.check.text_ok ?? null, layout_ok: best.check.layout_ok ?? null, change_ok: best.check.change_ok ?? null, ms: best.check.ms } : null
+  });
+  const body = {
+    ok: true, path: best.item.path, model: best.item.model,
+    ...(best.item.width ? { width: best.item.width, height: best.item.height } : {}),
+    seconds: Math.round((Date.now() - startedAt) / 1000), tier,
+    show: ranked.map(({ item }) => show(item.path)).join("\n"),
+    ...(ranked.length > 1 ? { variants: ranked.map(({ item, check }) => ({ path: item.path, ...(check ? { check: checkOut(check) } : {}) })) } : {}),
+    ...(best.check ? { check: checkOut(best.check) } : {}),
+    ...(retried ? { retried: true } : {}),
+    timings,
+    reply: best.check
+      ? "Hiển thị ảnh bằng show, viết 1–2 câu: đã làm gì + kết quả tự kiểm tra (check.notes; check.ok=false thì nói rõ chỗ chưa đạt và hỏi có muốn làm lại không). Công cụ đã tự kiểm tra – KHÔNG mở / xem lại ảnh, không tạo lại, không kể prompt / model / tham số."
+      : "Hiển thị ảnh bằng show, viết 1–2 câu (đã làm gì; sửa ảnh thì nêu điểm khác ảnh gốc nếu có). Không tạo lại, không kể prompt / model / tham số."
+  };
+  return { __content: [{ type: "text", text: JSON.stringify(body) }] };
+}
 const GEMINI_IMAGE = /gemini[\w.-]*image|nano-?banana/i;
 const ASPECT = { "1024x1024": "1:1", "1024x1536": "2:3", "1536x1024": "3:2" };
 const EDIT_HINT = /gpt-image|gemini[\w.-]*image|nano-?banana|kontext|seedream|qwen[\w.-]*edit|flux-?2/i;
 const capsCache = new Map();
+// Danh sách model ảnh + khả năng sửa ảnh nhớ ra file tạm 10 phút: mỗi phiên Codex mới là 1 tiến trình MCP mới,
+// trước đây ảnh đầu tiên của phiên mất thêm 1–3 giây hỏi lại Gateway (đo 17/12).
+const IMAGE_MODELS_FILE = join(tmpdir(), "simi-image-models.json");
+async function imageModelIds() {
+  const hit = discovery.get("/models/image");
+  if (!(hit && Date.now() - hit.at < 600_000)) {
+    try {
+      const saved = JSON.parse(await readFile(IMAGE_MODELS_FILE, "utf8"));
+      if (saved?.base === gatewayBase && Array.isArray(saved.ids) && saved.ids.length && Date.now() - Number(saved.at) < 600_000) {
+        discovery.set("/models/image", { at: Number(saved.at), items: saved.ids.map((id) => ({ id: String(id) })) });
+        for (const [id, entry] of Object.entries(saved.caps || {})) {
+          if (!capsCache.has(id) && entry && Date.now() - Number(entry.at) < 3_600_000) capsCache.set(id, { at: Number(entry.at), caps: Array.isArray(entry.caps) ? entry.caps.map(String) : null });
+        }
+      }
+    } catch { /* chưa có / hỏng → hỏi Gateway */ }
+  }
+  return (await discover("/models/image")).map((item) => item.id);
+}
+async function saveImageModels(ids) {
+  try {
+    const at = discovery.get("/models/image")?.at || Date.now();
+    await writeFile(IMAGE_MODELS_FILE, JSON.stringify({ at, base: gatewayBase, ids, caps: Object.fromEntries(capsCache) }));
+  } catch { /* không ghi được thì thôi */ }
+}
 // khả năng của model ảnh (generate / edit) – hỏi 1 lần, nhớ 1 giờ; null = không biết
 async function imageCaps(id) {
   const hit = capsCache.get(id);
@@ -1222,22 +1465,33 @@ async function imageCaps(id) {
 
 // chạy lần lượt các model nhưng không chờ model chậm: quá hedgeMs chưa xong (hoặc vừa lỗi) thì chạy model kế tiếp,
 // model nào trả ảnh trước thì lấy; lỗi tài khoản (fatal) thì dừng ngay
-function hedged(candidates, run, hedgeMs) {
+function hedged(candidates, run, hedgeMs, groupOf = null) {
+  // groupOf (vd tiền tố nhà cung cấp "cx/"): khi còn model đang chạy thì chỉ chạy thêm model KHÁC tài khoản với nó –
+  // đo 17/12: model cùng tài khoản ChatGPT chạy song song không xong sớm hơn, chỉ tốn thêm lượt ảnh. Không còn gì chạy thì thử lần lượt.
+  const queue = [...candidates];
   return new Promise((resolve, reject) => {
-    let next = 0; let running = 0; let finished = false; let timer = null;
+    let running = 0; let finished = false; let timer = null; const busy = new Map();
     const launch = () => {
-      if (finished || next >= candidates.length) return;
-      const model = candidates[next++]; running += 1;
+      if (finished || !queue.length) return;
+      let index = 0;
+      if (groupOf && running > 0) {
+        index = queue.findIndex((id) => !busy.get(groupOf(id)));
+        if (index < 0) return;
+      }
+      const model = queue.splice(index, 1)[0]; running += 1;
+      const group = groupOf ? groupOf(model) : null;
+      if (group) busy.set(group, (busy.get(group) || 0) + 1);
       clearTimeout(timer); timer = setTimeout(launch, hedgeMs);
       run(model).then((result) => {
         if (finished) return;
         finished = true; clearTimeout(timer); resolve(result);
       }, (error) => {
         running -= 1;
+        if (group) busy.set(group, busy.get(group) - 1);
         if (finished) return;
         if (error.fatal) { finished = true; clearTimeout(timer); reject(error); return; }
-        if (next < candidates.length) launch();
-        else if (!running) { finished = true; clearTimeout(timer); reject(new Error("all failed")); }
+        launch();
+        if (!running) { finished = true; clearTimeout(timer); reject(new Error("all failed")); }
       });
     };
     if (!candidates.length) reject(new Error("no model")); else launch();
@@ -1247,7 +1501,7 @@ function hedged(candidates, run, hedgeMs) {
 // ---------- chỉnh ảnh chính xác trên máy (Pillow) ----------
 const retouchScriptPath = process.env.LTN_IMAGE_RETOUCH_PATH || join(codexHome, "tools", "image-retouch.py");
 let pillowTried = false;
-async function imageRetouch(args = {}) {
+async function imageRetouch(args = {}, { install = true } = {}) {
   const src = String(args.source_path || "").trim();
   if (!src || !existsSync(src)) throw new Error("Không thấy ảnh gốc – cần source_path là đường dẫn tuyệt đối.");
   if (!existsSync(retouchScriptPath)) throw new Error("Công cụ chỉnh ảnh chưa được cài – bấm Cập nhật SIMI rồi thử lại.");
@@ -1287,7 +1541,7 @@ async function imageRetouch(args = {}) {
   let result;
   try { result = await runRetouch(); } catch (error) {
     // máy thiếu thư viện ảnh Pillow (bộ cài cũ không cài tường minh) → tự cài 1 lần vào bộ Python của SIMI rồi làm lại
-    if (!/Pillow/i.test(error.message) || pillowTried) throw error;
+    if (!/Pillow/i.test(error.message) || pillowTried || !install) throw error;
     pillowTried = true;
     await new Promise((resolve) => {
       const pip = spawn(python.command, [...python.prefix, "-m", "pip", "install", "--disable-pip-version-check", "--quiet", "pillow"], { windowsHide: true, stdio: "ignore", env: process.env });
@@ -1502,10 +1756,10 @@ async function browserScreenshot(args = {}) {
   ] };
 }
 
-async function callTool(name, args = {}) {
+async function callTool(name, args = {}, ctx = {}) {
   if (name === "web_search") return webSearch(args);
   if (name === "web_fetch") return webFetch(args);
-  if (name === "image_generate") return imageGenerate(args);
+  if (name === "image_generate") return imageGenerate(args, ctx);
   if (name === "audio_transcribe") return audioTranscribe(args);
   if (name === "image_retouch") return imageRetouch(args);
   if (name === "browser_snapshot") return browserSnapshot(args);
@@ -1650,7 +1904,16 @@ async function handle(message) {
       return;
     }
     if (message.method === "tools/call") {
-      const result = await callTool(message.params?.name, message.params?.arguments || {});
+      // tiến độ thật (MCP notifications/progress) khi client gửi progressToken; giá trị luôn tăng
+      const token = message.params?._meta?.progressToken;
+      let last = -1;
+      const progress = token === undefined || token === null ? () => {} : (text, fraction) => {
+        const value = Math.round(Math.max(0, Math.min(1, fraction)) * 1000) / 10;
+        if (value <= last) return;
+        last = value;
+        send({ jsonrpc: "2.0", method: "notifications/progress", params: { progressToken: token, progress: value, total: 100, message: text } });
+      };
+      const result = await callTool(message.params?.name, message.params?.arguments || {}, { progress });
       send({
         jsonrpc: "2.0",
         id: message.id,

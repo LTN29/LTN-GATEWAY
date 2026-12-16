@@ -62,3 +62,18 @@ tạo video mới khi user yêu cầu; có thể dùng một ảnh làm khung đ
 - HTTP 403: tài khoản chưa được mở model video; báo và dừng, không đổi model để né.
 - HTTP 401: lỗi key, báo user. Lỗi mạng/sandbox chặn: xin quyền mạng, không gọi là lỗi DNS.
 - Ảnh khung đầu quá lớn/HTTP 413: nhờ user gửi ảnh nhỏ hơn.
+
+## Xong khi
+
+- Có file video tải về máy (hoặc link xem / tải khi tải về lỗi) và đã trả cho user kèm 1–2 câu mô tả.
+- Lỗi / hết giờ: báo 1 lần, không tự gọi lại (video có thể vẫn đang tạo và tốn lượt).
+
+## Tự kiểm tra
+
+- File video có dung lượng > 0 và đúng đuôi; dùng ảnh làm khung đầu thì đúng ảnh user gửi.
+- Không mô tả nội dung video như đã xem nếu chưa xem được; nói rõ là video do model tạo.
+
+## Ví dụ
+
+1. "tạo video 5 giây cảnh pháo hoa trên sông Hàn" → 1 lần gọi với prompt chi tiết → trả file video.
+2. "biến ảnh sản phẩm này thành video xoay 360" → ảnh làm khung đầu, prompt mô tả chuyển động.

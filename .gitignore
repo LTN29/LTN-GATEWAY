@@ -47,3 +47,6 @@ data/lobby/
 data/releases/
 # phiên Sảnh điện thoại (mã băm token)
 data/mobile/
+# file tạm sinh trên máy dev, không đưa lên repo công khai
+.simi-facts.json
+scripts/__pycache__/

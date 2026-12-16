@@ -112,3 +112,18 @@ hoặc `error`. Mặc định lưu vào thư mục `Pictures/muse` trong thư m�
 - Lỗi mạng hay sandbox chặn khi dùng lệnh `ltn-muse`: chuyển sang công cụ
   `muse_image` nếu có; nếu không có thì xin user duyệt quyền mạng. Không gọi đó là lỗi DNS.
 - Không hiển thị JSON, lệnh hay tham số nội bộ cho user thông thường.
+
+## Xong khi
+
+- Có ít nhất 1 ảnh Muse lưu trên máy (`ok:true`), đã hiện bằng `![…](<path>)` và hỏi 1 câu ngắn ảnh đã đúng ý chưa.
+- Lỗi: báo đúng lời nhắn ngắn gọn rồi kết thúc lượt, không tự gọi lại, không chuyển sang model ảnh khác.
+
+## Tự kiểm tra
+
+- Xem ảnh kết quả đúng **một lần** ở cỡ thường: đúng chủ thể, không bị cắt, chữ / logo user yêu cầu giữ còn đúng.
+- Sai rõ thì nói ngắn chỗ sai và để user quyết định sửa ở lượt sau (truyền ảnh vừa tạo làm ảnh tham chiếu).
+
+## Ví dụ
+
+1. User chọn skill Muse: "vẽ chú mèo phi hành gia phong cách hoạt hình" → `muse_image` 1 lần với prompt chi tiết → hiện ảnh + hỏi đã đúng ý chưa.
+2. "Muse ơi, đổi nền ảnh vừa rồi sang bãi biển" → `muse_image` với ảnh vừa tạo làm `refs`, prompt nêu rõ giữ nguyên chủ thể.
