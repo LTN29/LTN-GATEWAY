@@ -12,7 +12,7 @@
     ['simi-doc-pdf', 'Đọc PDF'], ['simi-tai-lieu', 'Soạn tài liệu'], ['simi-tao-anh', 'Tạo ảnh'],
   ];
   const S = {
-    msgs: [], view: [], chatId: '', syncVP: true, task: { plan: [], notes: [], noteStart: 0 }, running: false, stopped: false, abort: null, viewTab: null, ctlTab: null,
+    msgs: [], view: [], chatId: '', project: null, syncVP: true, task: { plan: [], notes: [], noteStart: 0 }, running: false, stopped: false, abort: null, viewTab: null, ctlTab: null,
     allowed: new Set(), denied: new Set(), autoAllow: true, atts: [], skills: KNOWN_SKILLS.map(([name, label]) => ({ name, label, description: '' })),
     skillCache: new Map(), model: '', pop: null,
   };
@@ -256,7 +256,7 @@
   // ---------- lưu đoạn chat (ảnh không lưu) ----------
   function save() {
     const strip = (m) => (Array.isArray(m.content) ? { ...m, content: m.content.filter((p) => p.type === 'text').map((p) => p.text).join('\n') + ' [ảnh]' } : m);
-    chrome.storage.local.set({ simiChat: { chatId: S.chatId, task: S.task, msgs: S.msgs.slice(-80).map(strip), view: S.view.slice(-40).map((v) => ({ ...v, imgs: [] })) } });
+    chrome.storage.local.set({ simiChat: { chatId: S.chatId, project: S.project, task: S.task, msgs: S.msgs.slice(-80).map(strip), view: S.view.slice(-40).map((v) => ({ ...v, imgs: [] })) } });
   }
   const newChatId = () => 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   async function restore() {
@@ -267,13 +267,14 @@
     // mã đoạn chat + giờ của từng tin (để Văn Phòng AI biết tin nào đã có) – bản cũ chưa có thì gán 1 lần rồi lưu
     let fixed = false;
     if (!(c && c.chatId)) { S.chatId = newChatId(); fixed = true; } else S.chatId = c.chatId;
+    if (c && typeof c.project === 'string') S.project = c.project;
     const base = Date.now() - S.view.length * 1000;
     S.view.forEach((v, i) => { if (!v.ts) { v.ts = base + i * 1000; fixed = true; } });
     if (fixed) save();
     renderAll();
     syncVP();
   }
-  $('#newChat').addEventListener('click', () => { if (S.running) stop(); S.msgs = []; S.view = []; S.chatId = newChatId(); S.task = { plan: [], notes: [], noteStart: 0 }; save(); renderAll(); $('#input').focus(); });
+  $('#newChat').addEventListener('click', () => { if (S.running) stop(); S.msgs = []; S.view = []; S.chatId = newChatId(); S.project = VPP.last; S.task = { plan: [], notes: [], noteStart: 0 }; save(); renderAll(); $('#input').focus(); });
   $('#settings').addEventListener('click', () => chrome.runtime.openOptionsPage());
 
   // ---------- lời dặn cho AI ----------
@@ -740,8 +741,37 @@
       : { role: 'assistant', text: v.md || '', err: v.err || '', ts: v.ts || 0 })).filter((m) => m.ts && (m.text || m.err));
     if (!S.chatId || !msgs.some((m) => m.role === 'assistant')) return null;
     const first = (msgs.find((m) => m.role === 'user') || {}).text || '';
-    return { id: S.chatId, title: first.replace(/\s+/g, ' ').slice(0, 60), model: S.model || '', updatedAt: Date.now(), msgs };
+    return { id: S.chatId, title: first.replace(/\s+/g, ' ').slice(0, 60), model: S.model || '', updatedAt: Date.now(), msgs, ...(typeof S.project === 'string' ? { project: S.project } : {}) };
   }
+  // chọn dự án của Văn Phòng AI cho đoạn chat này (app đang mở mới hiện ô chọn); đoạn chat mới dùng lại dự án chọn gần nhất
+  const VPP = { last: null, list: [] };
+  chrome.storage.local.get('simiVpProject').then(({ simiVpProject }) => { if (typeof simiVpProject === 'string') { VPP.last = simiVpProject; if (S.project === null) S.project = simiVpProject; } });
+  async function vpProjects() {
+    const row = $('#vpRow'); const sel = $('#vpProject');
+    const link = S.syncVP ? await vpLink() : null;
+    let list = null;
+    if (link) {
+      try {
+        const r = await fetch('http://127.0.0.1:' + link.port + '/v1/projects', { headers: { 'x-vp-token': link.token }, signal: AbortSignal.timeout(4000) });
+        if (r.ok) list = ((await r.json()).projects || []).filter((p) => p && p.dir);
+      } catch { /* app đang tắt */ }
+    }
+    if (!list) { row.hidden = true; return; }
+    VPP.list = list;
+    const cur = typeof S.project === 'string' ? S.project : '';
+    const opts = [['', 'Đoạn chat chung'], ...list.map((p) => [p.dir, p.name])];
+    if (cur && !list.some((p) => p.dir === cur)) opts.push([cur, cur.split(/[\\/]/).filter(Boolean).pop()]);
+    sel.replaceChildren(...opts.map(([v, t]) => Object.assign(document.createElement('option'), { value: v, textContent: t, title: v || 'Không thuộc dự án nào' })));
+    sel.value = cur;
+    row.hidden = false;
+  }
+  $('#vpProject').addEventListener('change', (e) => {
+    S.project = e.target.value; VPP.last = S.project;
+    chrome.storage.local.set({ simiVpProject: S.project });
+    save(); syncVP();
+  });
+  addEventListener('focus', () => vpProjects());
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) vpProjects(); });
   async function vpLink() {
     try {
       const r = await fetch(chrome.runtime.getURL('vp-link.json') + '?t=' + Date.now(), { cache: 'no-store' });
@@ -780,7 +810,7 @@
     if (simiSettings && simiSettings.autoAllow === false) S.autoAllow = false;
     S.showOnline = !(simiSettings && simiSettings.showOnline === false);
     S.syncVP = !(simiSettings && simiSettings.syncVP === false);
-    refreshTab(); lobbyConnect();
+    refreshTab(); lobbyConnect(); vpProjects();
   });
   chrome.storage.onChanged.addListener((ch) => {
     if (ch.simiConfig) { loadModels(); loadSkills(); }
@@ -788,7 +818,7 @@
       const nv = ch.simiSettings.newValue || {};
       S.autoAllow = nv.autoAllow !== false; refreshTab();
       S.showOnline = nv.showOnline !== false; if (S.showOnline) { LB.stop = false; lobbyConnect(); } else lobbyDisconnect();
-      S.syncVP = nv.syncVP !== false;
+      S.syncVP = nv.syncVP !== false; vpProjects();
     }
     if (ch.simiConfig) { LB.stop = false; lobbyDisconnect(); lobbyConnect(); }
   });

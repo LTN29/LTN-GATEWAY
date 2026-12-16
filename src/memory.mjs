@@ -230,22 +230,74 @@ export function fitMemory(text, budget) {
   return lineEnd >= budget * 0.5 ? head.slice(0, lineEnd) : head;
 }
 
-export async function loadMemoryContext(team, principal = null) {
+// ---------- Ghi nhớ chọn lọc (Đợt 2, 12/2026) ----------
+// Trước đây chèn tới MAX_CONTEXT_CHARS (24.000 ký tự ≈ 7–8 nghìn token) trí nhớ công ty + team + cá nhân vào MỌI request.
+// Nay (MEMORY_SELECT=on, có câu hỏi để so): giữ mọi tiêu đề, các mục thuộc phần cốt lõi (quy tắc, hồ sơ, thông tin chung),
+// rồi chọn các mục khớp nhiều từ nhất với yêu cầu đang làm, ưu tiên mục mới; tổng tối đa MEMORY_SELECT_CHARS (8.000 ký tự
+// ≈ 2,5 nghìn token). Chọn 1 lần khi hội thoại bắt đầu rồi giữ nguyên (memoryForConversation) → không phá bộ nhớ đệm.
+// Mục không được chọn vẫn nằm trong file trí nhớ, extractor vẫn cập nhật nền như cũ.
+const CORE_HEADING = /(quy tắc|nguyên tắc|lưu ý chung|thông tin chung|giới thiệu|hồ sơ|profile|rules?|bắt buộc)/i;
+const STOP = new Set("và của cho các những một này đó với không được trong là có thì mà để khi như từ lại đã sẽ đang rất cũng hay hoặc nhé giúp anh chị em bạn mình tôi the and for with this that you are can please".split(" "));
+const fold = (s) => String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d");
+const terms = (s) => new Set(fold(s).split(/[^a-z0-9]+/).filter((w) => w.length >= 3 && !STOP.has(w)));
+
+export function selectMemory(text, budget, focus) {
+  const value = String(text || "");
+  if (value.length <= budget) return value;
+  const want = terms(focus);
+  if (!want.size) return fitMemory(value, budget);
+  const lines = value.split("\n");
+  const blocks = [];
+  let core = false;
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index];
+    if (HEADING.test(line)) { core = CORE_HEADING.test(line); blocks.push({ text: line, fixed: true }); continue; }
+    if (KEY_COMMENT.test(line.trim()) && index + 1 < lines.length && !HEADING.test(lines[index + 1])) {
+      blocks.push({ text: `${line}\n${lines[index + 1]}`, fixed: false, core, order: blocks.length });
+      index += 1;
+      continue;
+    }
+    blocks.push({ text: line, fixed: true });
+  }
+  const fixedSize = blocks.filter((b) => b.fixed).reduce((n, b) => n + b.text.length + 1, 0);
+  const entries = blocks.filter((b) => !b.fixed);
+  if (fixedSize > budget * 0.8 || !entries.length) return fitMemory(value, budget);
+  for (const b of entries) {
+    let hits = 0;
+    for (const w of terms(b.text)) if (want.has(w)) hits += 1;
+    b.score = (b.core ? 1000 : 0) + hits * 10 + (b.order / blocks.length); // mục mới (cuối phần) hơn chút khi bằng điểm
+  }
+  let used = fixedSize;
+  const marker = (k, n) => `\n[Đã chọn ${k}/${n} mục liên quan tới việc đang làm; các mục khác vẫn được lưu.]`;
+  for (const b of [...entries].sort((x, y) => y.score - x.score)) {
+    if (!b.core && b.score < 10 && used > budget * 0.6) continue; // mục không khớp chỉ lấp chỗ trống
+    if (used + b.text.length + 1 + 80 > budget) continue;
+    b.keep = true; used += b.text.length + 1;
+  }
+  const kept = entries.filter((b) => b.keep).length;
+  const out = blocks.filter((b) => b.fixed || b.keep).map((b) => b.text).join("\n").replace(/\n{3,}/g, "\n\n").trimEnd();
+  return kept < entries.length ? `${out}${marker(kept, entries.length)}` : out;
+}
+
+export async function loadMemoryContext(team, principal = null, { focus = "" } = {}) {
   const [rawCompanyMemory, rawTeamMemory, rawUserMemory] = await Promise.all([
     loadCompanyMemory(),
     loadTeamMemory(team),
     principal?.principalType === "user" ? loadUserMemory(principal) : ""
   ]);
-  const companyBudget = Math.floor(config.maxContextChars * 0.4);
-  const userBudget = rawUserMemory ? Math.floor(config.maxContextChars * 0.3) : 0;
-  const companyMemory = fitMemory(rawCompanyMemory, companyBudget);
-  const teamMemory = fitMemory(
+  const selective = Boolean(focus) && String(process.env.MEMORY_SELECT || "on").toLowerCase() !== "off";
+  const total = selective ? Math.min(config.maxContextChars, Math.max(2000, Number(process.env.MEMORY_SELECT_CHARS || 8000))) : config.maxContextChars;
+  const fit = selective ? (text, budget) => selectMemory(text, budget, focus) : fitMemory;
+  const companyBudget = Math.floor(total * 0.4);
+  const userBudget = rawUserMemory ? Math.floor(total * 0.3) : 0;
+  const companyMemory = fit(rawCompanyMemory, companyBudget);
+  const teamMemory = fit(
     rawTeamMemory,
-    Math.max(0, config.maxContextChars - companyMemory.length - userBudget)
+    Math.max(0, total - companyMemory.length - userBudget)
   );
-  const userMemory = fitMemory(
+  const userMemory = fit(
     rawUserMemory,
-    Math.max(0, config.maxContextChars - companyMemory.length - teamMemory.length)
+    Math.max(0, total - companyMemory.length - teamMemory.length)
   );
 
   return {
@@ -286,8 +338,8 @@ export function conversationKey(payload, headers = {}) {
   return typeof key === "string" && key.length >= 8 && key.length <= 200 ? key : "";
 }
 
-export async function memoryForConversation(team, principal, key) {
-  if (!key) return loadMemoryContext(team, principal);
+export async function memoryForConversation(team, principal, key, { focus = "" } = {}) {
+  if (!key) return loadMemoryContext(team, principal, { focus });
   const id = `${team?.code}|${principal?.principalType || ""}|${principal?.userId || ""}|${principal?.memoryMode || ""}|${key}`;
   const now = Date.now();
   const hit = memorySnapshots.get(id);
@@ -302,7 +354,7 @@ export async function memoryForConversation(team, principal, key) {
     if (memorySignature(company, teamText, user) === hit.ctx.signature) return hit.ctx;
     jsonLog("memory_snapshot_refreshed", { team: team?.code, userId: principal?.userId || null, ageMs: now - hit.at });
   }
-  const ctx = await loadMemoryContext(team, principal);
+  const ctx = await loadMemoryContext(team, principal, { focus });
   memorySnapshots.delete(id);
   memorySnapshots.set(id, { at: now, ctx });
   if (memorySnapshots.size > SNAPSHOT_LIMIT) {

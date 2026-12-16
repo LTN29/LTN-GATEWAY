@@ -23,12 +23,13 @@ export function openAiError(message, type = "gateway_error", code = null) {
   };
 }
 
-export async function readBody(req, maxBytes = config.maxBodyBytes) {
+export async function readBody(req, maxBytes = config.maxBodyBytes, onBytes = null) {
   const chunks = [];
   let size = 0;
 
   for await (const chunk of req) {
     size += chunk.length;
+    if (onBytes) onBytes(size);
 
     if (size > maxBytes) {
       const error = new Error(`Request body vượt quá giới hạn ${Math.round(maxBytes / 1_000_000)} MB`);

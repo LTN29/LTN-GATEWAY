@@ -1,4 +1,5 @@
 import http from "node:http";
+import { performance } from "node:perf_hooks";
 import { createHash } from "node:crypto";
 import { Readable } from "node:stream";
 import { resolve } from "node:path";
@@ -37,6 +38,9 @@ import { recordUserAnalytics } from "./user-analytics-store.mjs";
 import { isOutsideControlPrincipal } from "./principal-control.mjs";
 import { applyReasoningPolicy } from "./reasoning-policy.mjs";
 import { budgetChanged, budgetResponsesPayload } from "./request-budget.mjs";
+import { createStageTimer } from "./stage-timer.mjs";
+import { acquireHeavy, heavyBytes } from "./fair-queue.mjs";
+import { TOOL_GROUPS_HINT, currentUserText, enforceByteBudget, selectToolGroups, trimChanged, trimConfig, trimHistory } from "./payload-trim.mjs";
 import { createSseNamespaceRestorer, flattenNamespaceTools, restoreNamespaceCalls } from "./tool-namespaces.mjs";
 import { sanitizeToolSchemas } from "./tool-schema-policy.mjs";
 import { modelListSummary, requestToolSummary, responseToolCalls, trailingToolResults } from "./tool-telemetry.mjs";
@@ -824,16 +828,29 @@ async function serveInstallerFile(res, path, contentType = "text/plain; charset=
 }
 
 async function proxyResponses(req, res, rawKey, principal, id) {
+  const timer = createStageTimer({ requestId: id, kind: "responses", req, res, startedAt: req._ltnAcceptedAt });
+  try {
+    return await proxyResponsesTimed(req, res, rawKey, principal, id, timer);
+  } catch (error) {
+    if (error && typeof error === "object" && !error.ltnStage) error.ltnStage = timer.stage;
+    throw error;
+  } finally {
+    timer.finish();
+  }
+}
+
+async function proxyResponsesTimed(req, res, rawKey, principal, id, timer) {
   const receivedAt = Date.now();
+  const authMs = Number.isFinite(req._ltnAcceptedAt) ? Math.round(performance.now() - req._ltnAcceptedAt) : null;
   const team = principal.team;
   const signal = clientAbortSignal(req, res);
-  const raw = await readBody(req, config.responsesMaxBodyBytes);
+  const raw = await timer.run("readBody", () => readBody(req, config.responsesMaxBodyBytes, (n) => { timer.bodyBytes = n; }));
   let payload;
   let route = null;
   let shouldReleaseRoute = false;
 
   try {
-    payload = parseModelRequest(raw);
+    payload = timer.runSync("parse", () => parseModelRequest(raw));
   } catch (error) {
     sendJson(
       res,
@@ -843,31 +860,60 @@ async function proxyResponses(req, res, rawKey, principal, id) {
     return;
   }
 
-  const originalMessages = responseInputMessages(payload.input);
-  // lượt "tiếp sau công cụ" (input kết thúc bằng kết quả công cụ) + số liệu công cụ để đo skill nào chậm
-  const toolResults = trailingToolResults(payload.input);
-  const toolSummary = requestToolSummary(payload.tools);
+  const { originalMessages, toolResults, toolSummary } = timer.runSync("inspect", () => ({
+    originalMessages: responseInputMessages(payload.input),
+    // lượt "tiếp sau công cụ" (input kết thúc bằng kết quả công cụ) + số liệu công cụ để đo skill nào chậm
+    toolResults: trailingToolResults(payload.input),
+    toolSummary: requestToolSummary(payload.tools)
+  }));
+  // gọn payload (Đợt 1): bỏ bớt công cụ không thuộc việc hiện tại, cắt kết quả công cụ dài, bỏ ảnh / suy luận lượt cũ
+  const trimCfg = trimConfig();
+  let working = payload;
+  let trimStats = null;
+  let toolGroupStats = null;
+  if (trimCfg.trimHistory) {
+    const trimmed = timer.runSync("trim", () => trimHistory(working, trimCfg));
+    working = trimmed.payload;
+    if (trimChanged(trimmed.stats)) trimStats = trimmed.stats;
+  }
+  if (trimCfg.toolGroups) {
+    const grouped = timer.runSync("toolGroups", () => selectToolGroups(working, { conversation: conversationKey(payload, req.headers) }));
+    working = grouped.payload;
+    if (grouped.stats.toolsAfter < grouped.stats.toolsBefore) toolGroupStats = grouped.stats;
+  }
+  // trần byte cứng 500 KB cho bước công cụ: cắt leo thang khi payload còn vượt (ảnh cũ, kết quả đã đọc,
+  // kết quả mới nhất), luôn giữ ảnh chụp mới nhất. Tắt bằng GATEWAY_PAYLOAD_BUDGET_BYTES=0.
+  if (trimCfg.trimHistory) {
+    const budgetedBytes = timer.runSync("byteBudget", () => enforceByteBudget(working, undefined, { conversation: conversationKey(payload, req.headers) }));
+    working = budgetedBytes.payload;
+    if (budgetedBytes.stats.bytesAfter < budgetedBytes.stats.bytesBefore) {
+      jsonLog("responses_byte_budget", { requestId: id, ...budgetedBytes.stats });
+    }
+  }
   const outsideControl = isOutsideControlPrincipal(principal);
   const memoryDisabled = outsideControl || principal.memoryMode === "none";
   const { systemContent } = memoryDisabled
     ? { systemContent: "" }
-    : await memoryForConversation(team, principal, conversationKey(payload, req.headers));
-  const budgeted = budgetResponsesPayload(memoryDisabled
-    ? payload
-    : injectResponsesMemory(payload, systemContent));
+    : await timer.run("memory", () => memoryForConversation(team, principal, conversationKey(payload, req.headers), { focus: currentUserText(payload.input) }));
+  let withMemory = memoryDisabled ? working : timer.runSync("injectMemory", () => injectResponsesMemory(working, systemContent));
+  // Codex (có nhóm công cụ MCP): 1 câu cố định báo nhóm chuyên sâu chỉ bật khi cần – cố định theo loại client nên không phá bộ nhớ đệm
+  if (trimCfg.toolGroups && Array.isArray(payload.tools) && payload.tools.some((t) => t?.type === "namespace")) {
+    withMemory = { ...withMemory, instructions: withMemory.instructions ? `${withMemory.instructions}\n\n${TOOL_GROUPS_HINT}` : TOOL_GROUPS_HINT };
+  }
+  const budgeted = timer.runSync("budget", () => budgetResponsesPayload(withMemory));
   if (budgetChanged(budgeted.stats)) {
     jsonLog("responses_context_budgeted", { requestId: id, ...budgeted.stats });
   }
-  const schemaFixed = sanitizeToolSchemas(applyReasoningPolicy(budgeted.payload, principal, "responses", { toolStep: toolResults.length > 0 }), "responses");
+  const schemaFixed = timer.runSync("schema", () => sanitizeToolSchemas(applyReasoningPolicy(budgeted.payload, principal, "responses", { toolStep: toolResults.length > 0 }), "responses"));
   if (schemaFixed.changed.length) {
     jsonLog("tool_schema_normalized", { requestId: id, format: "responses", tools: schemaFixed.changed });
   }
-  const { payload: upstreamPayload, toolMap } = flattenNamespaceTools(schemaFixed.payload);
-  route = await selectCodexRoute({
+  const { payload: upstreamPayload, toolMap } = timer.runSync("flatten", () => flattenNamespaceTools(schemaFixed.payload));
+  route = await timer.run("route", () => selectCodexRoute({
     team,
     principal,
     headers: req.headers
-  });
+  }));
   shouldReleaseRoute = true;
   if (memberSelectionEnabled(principal)) {
     // Người dùng chọn model trong Combo. Model không thuộc Combo đang tới lượt (chọn model Premium khi đã hết lượt Premium,
@@ -875,6 +921,7 @@ async function proxyResponses(req, res, rawKey, principal, id) {
     // → tự chạy bằng chính Combo đó (9Router tự chọn model còn dùng được) thay vì báo lỗi 403 / 503 cho người dùng.
     // Model ngoài mọi Combo được cấp vẫn bị từ chối (403) như trước.
     let allowed = null; let reason = "";
+    timer.enter("combo");
     try { allowed = await allowedComboModels(principal, id, [route.selectedCombo]); } catch (error) { reason = error.message; }
     if (allowed && !allowed.includes(payload.model)) {
       const requested = String(payload.model || "");
@@ -894,6 +941,7 @@ async function proxyResponses(req, res, rawKey, principal, id) {
       res.setHeader("x-ltn-model-routed", route.selectedCombo);
       jsonLog("codex_model_auto_combo", { requestId: id, userId: principal.userId, requested: String(payload.model || "").slice(0, 120), combo: route.selectedCombo, reason: reason || "not_in_combo" });
     }
+    timer.enter("gateway");
   } else {
     upstreamPayload.model = route.selectedCombo;
   }
@@ -917,19 +965,36 @@ async function proxyResponses(req, res, rawKey, principal, id) {
     model: upstreamPayload.model
   });
 
+  const upstreamBody = timer.runSync("serialize", () => JSON.stringify(upstreamPayload));
+  // việc nặng (đoạn dài nhiều bước, ảnh): mỗi người tối đa vài request cùng lúc – câu chào của người khác không phải chờ
+  const heavy = raw.length > heavyBytes();
+  // xếp hàng theo người (tài khoản cá nhân) hoặc theo máy (key team dùng chung + mã máy); không biết là ai thì không xếp hàng
+  // (không gộp cả team chung 1 hàng – như thế việc của người này lại chặn người khác)
+  const clientHeader = String(req.headers["x-ltn-client-id"] || "").trim();
+  const heavyOwner = principal.userId || route.clientIdHashPrefix || (clientHeader ? createHash("sha256").update(clientHeader).digest("hex").slice(0, 12) : "");
+  const releaseHeavy = heavy && heavyOwner
+    ? await timer.run("queue", () => acquireHeavy(heavyOwner))
+    : () => {};
+  const stagesMs = timer.snapshot();
+  timer.enter("upstream");
   const startedAt = Date.now();
-  const upstreamBody = JSON.stringify(upstreamPayload);
   try {
-    const upstream = await upstreamFetch("/v1/responses", {
-      method: "POST",
-      rawKey,
-      requestId: id,
-      accept: req.headers.accept || "*/*",
-      signal,
-      body: upstreamBody
-    });
+    let upstream;
+    try {
+      upstream = await upstreamFetch("/v1/responses", {
+        method: "POST",
+        rawKey,
+        requestId: id,
+        accept: req.headers.accept || "*/*",
+        signal,
+        body: upstreamBody
+      });
+    } finally {
+      releaseHeavy();
+    }
     // thời gian 9Router / nhà cung cấp bắt đầu trả lời (chưa tính lúc stream) – để biết chậm nằm ở đâu
     const upstreamFirstByteMs = Date.now() - startedAt;
+    timer.enter("stream");
 
     copyHeaders(upstream, res);
     res.setHeader("X-LTN-Route-Tier", route.routeTier);
@@ -1006,6 +1071,9 @@ async function proxyResponses(req, res, rawKey, principal, id) {
       status: upstream.status,
       latencyMs: Date.now() - startedAt,
       gatewayMs: startedAt - receivedAt,
+      ...(authMs !== null ? { authMs } : {}),
+      stagesMs,
+      ...(heavy ? { heavy: true } : {}),
       upstreamFirstByteMs,
       firstTokenMs,
       requestBytes: raw.length,
@@ -1015,6 +1083,9 @@ async function proxyResponses(req, res, rawKey, principal, id) {
       ...(toolResults.length ? { toolResults } : {}),
       toolCalls: upstream.ok ? responseToolCalls(captured, payload.stream === true) : [],
       toolsDefined: toolSummary.toolsDefined,
+      toolsSent: Array.isArray(upstreamPayload.tools) ? upstreamPayload.tools.length : 0,
+      ...(toolGroupStats?.hidden.length ? { hiddenToolGroups: toolGroupStats.hidden } : {}),
+      ...(trimStats ? { trimmed: trimStats } : {}),
       ...(toolSummary.hostedTools.length ? { hostedTools: toolSummary.hostedTools } : {})
     });
   } catch (error) {
@@ -1029,14 +1100,28 @@ async function proxyResponses(req, res, rawKey, principal, id) {
 }
 
 async function handleChat(req, res, rawKey, principal, id) {
+  const timer = createStageTimer({ requestId: id, kind: "chat", req, res, startedAt: req._ltnAcceptedAt });
+  try {
+    return await handleChatTimed(req, res, rawKey, principal, id, timer);
+  } catch (error) {
+    if (error && typeof error === "object" && !error.ltnStage) error.ltnStage = timer.stage;
+    throw error;
+  } finally {
+    timer.finish();
+  }
+}
+
+async function handleChatTimed(req, res, rawKey, principal, id, timer) {
+  const receivedAt = Date.now();
+  const authMs = Number.isFinite(req._ltnAcceptedAt) ? Math.round(performance.now() - req._ltnAcceptedAt) : null;
   const team = principal.team;
   const outsideControl = isOutsideControlPrincipal(principal);
   const signal = clientAbortSignal(req, res);
-  const raw = await readBody(req);
+  const raw = await timer.run("readBody", () => readBody(req, undefined, (n) => { timer.bodyBytes = n; }));
   let payload;
 
   try {
-    payload = JSON.parse(raw.toString("utf8"));
+    payload = timer.runSync("parse", () => JSON.parse(raw.toString("utf8")));
   } catch {
     sendJson(res, 400, openAiError("JSON không hợp lệ", "invalid_request_error"));
     return;
@@ -1051,6 +1136,8 @@ async function handleChat(req, res, rawKey, principal, id) {
     return;
   }
 
+  const toolsDefined = Array.isArray(payload.tools) ? payload.tools.length : 0;
+  timer.enter("schema");
   payload = applyReasoningPolicy(payload, principal, "chat");
   {
     const schemaFixed = sanitizeToolSchemas(payload, "chat");
@@ -1059,20 +1146,24 @@ async function handleChat(req, res, rawKey, principal, id) {
     }
     payload = schemaFixed.payload;
   }
+  timer.enter("gateway");
 
   if (memberSelectionEnabled(principal)) {
     if (codexConfigForPrincipal(principal).routing.mode === "limited_daily") {
       sendJson(res, 403, openAiError("Tài khoản giới hạn hằng ngày cần dùng /v1/responses.", "permission_error"));
       return;
     }
-    await assertComboModelAllowed(principal, parseModelRequest(raw).model, id);
+    await timer.run("combo", () => assertComboModelAllowed(principal, parseModelRequest(raw).model, id));
   }
 
   // injectMemory creates a new array and does not mutate the original messages.
   // Keep the original reference instead of cloning potentially large prompts.
   const originalMessages = payload.messages;
   if (!outsideControl && principal.memoryMode !== "none") {
-    const { companyMemory, teamMemory, userMemory } = await loadMemoryContext(team, principal);
+    const lastUser = [...payload.messages].reverse().find((m) => m?.role === "user");
+    const focus = typeof lastUser?.content === "string" ? lastUser.content : Array.isArray(lastUser?.content) ? lastUser.content.map((p) => p?.text || "").join("\n") : "";
+    const { companyMemory, teamMemory, userMemory } = await timer.run("memory", () => loadMemoryContext(team, principal, { focus }));
+    timer.enter("injectMemory");
     payload.messages = injectMemory(
       payload.messages,
       team,
@@ -1083,6 +1174,7 @@ async function handleChat(req, res, rawKey, principal, id) {
     );
   }
 
+  timer.enter("gateway");
   jsonLog("chat_started", {
     requestId: id,
     team: team.code,
@@ -1092,6 +1184,9 @@ async function handleChat(req, res, rawKey, principal, id) {
     stream: Boolean(payload.stream)
   });
 
+  const upstreamBody = timer.runSync("serialize", () => JSON.stringify(payload));
+  const stagesMs = timer.snapshot();
+  timer.enter("upstream");
   const startedAt = Date.now();
   const upstream = await upstreamFetch("/v1/chat/completions", {
     method: "POST",
@@ -1099,13 +1194,18 @@ async function handleChat(req, res, rawKey, principal, id) {
     requestId: id,
     accept: req.headers.accept || "*/*",
     signal,
-    body: JSON.stringify(payload)
+    body: upstreamBody
   });
+  const upstreamFirstByteMs = Date.now() - startedAt;
+  timer.enter("stream");
 
   copyHeaders(upstream, res);
   res.statusCode = upstream.status;
 
-  const captured = await pipeAndCapture(upstream, res);
+  let firstTokenMs = null;
+  const captured = await pipeAndCapture(upstream, res, null, (chunk) => {
+    if (firstTokenMs === null && (chunk.includes('"content"') || chunk.includes('"tool_calls"') || chunk.includes('delta"'))) firstTokenMs = Date.now() - startedAt;
+  });
 
   let assistantText = "";
   if (upstream.ok) {
@@ -1137,7 +1237,15 @@ async function handleChat(req, res, rawKey, principal, id) {
     principalType: principal.principalType,
     userId: principal.userId,
     status: upstream.status,
-    latencyMs: Date.now() - startedAt
+    latencyMs: Date.now() - startedAt,
+    gatewayMs: startedAt - receivedAt,
+    ...(authMs !== null ? { authMs } : {}),
+    stagesMs,
+    upstreamFirstByteMs,
+    firstTokenMs,
+    requestBytes: raw.length,
+    upstreamBytes: upstreamBody.length,
+    toolsDefined
   });
 }
 
@@ -1153,6 +1261,7 @@ function isConfiguredAdminHost(req) {
 
 export function createGatewayServer() {
   return http.createServer(async (req, res) => {
+  req._ltnAcceptedAt = performance.now();
   const id = makeRequestId(req.headers["x-request-id"]);
   const parsedUrl = new URL(req.url || "/", "http://gateway.local");
   const pathname = parsedUrl.pathname;
@@ -1564,6 +1673,9 @@ export function createGatewayServer() {
 
     jsonLog("auth_principal_resolved", {
       requestId: id,
+      method: req.method,
+      path: pathname,
+      authMs: Math.round(performance.now() - req._ltnAcceptedAt),
       principalType: principal.principalType,
       principalId: principal.principalId,
       userId: principal.userId,
@@ -1689,8 +1801,10 @@ export function createGatewayServer() {
   } catch (error) {
     jsonLog("request_failed", {
       requestId: id,
+      path: pathname,
       error: redactSecrets(error?.message || String(error)),
-      code: error?.code || null
+      code: error?.code || null,
+      ...(error?.ltnStage ? { stage: error.ltnStage } : {})
     });
 
     if (!res.headersSent) {
