@@ -1,4 +1,5 @@
 import { execFile, spawn } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { appendFile, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
@@ -50,7 +51,7 @@ const GATEWAY_TOOLS = [
   },
   {
     name: "image_generate",
-    description: "Tạo ảnh mới, hoặc sửa ảnh khi phải VẼ nội dung mới (đổi màu sản phẩm có bóng đổ, đổi nền / bối cảnh, thêm bớt vật thể, tách nền ảnh chụp, đổi phong cách, outpaint, ghép nhiều ảnh) bằng model ảnh qua SIMI Gateway – tự chọn model theo model chat đang dùng, tự dự phòng, lưu file về máy, TỰ KIỂM TRA ảnh (chữ / logo / bố cục) và báo kết quả bằng chữ. Chỉnh có quy tắc trên ảnh có sẵn (đổi màu chữ / logo phẳng, xoá nền logo nền trơn, làm nét, cắt, xoay, chỉnh sáng) thì dùng image_retouch – nhanh và giữ đúng chi tiết hơn. Chọn task cho việc hay gặp (công cụ tự thêm phần 'giữ nguyên gì'), chữ phải giữ / phải in thì đưa vào keep_text. Gọi MỘT lần cho mỗi yêu cầu, gọi ngay không thử cách khác trước; ok:true thì hiển thị ảnh bằng giá trị show và trả lời 1–2 câu kèm kết quả check rồi kết thúc – KHÔNG mở / xem lại ảnh (đã tự kiểm tra), không tạo lại, không kể prompt / model / tham số.",
+    description: "Tạo ảnh mới, hoặc sửa ảnh khi phải VẼ nội dung mới (đổi màu sản phẩm có bóng đổ, đổi nền / bối cảnh, thêm bớt vật thể, tách nền ảnh chụp, đổi phong cách, outpaint, ghép nhiều ảnh) bằng model ảnh qua SIMI Gateway – tự chọn model theo model chat đang dùng, tự dự phòng, lưu ảnh lên kho ảnh Gateway (trả id + link xem trước / tải bản gốc / bản nhẹ; Gateway lỗi thì lưu file tại máy), TỰ KIỂM TRA ảnh (chữ / logo / bố cục) và báo kết quả bằng chữ. Chỉnh có quy tắc trên ảnh có sẵn (đổi màu chữ / logo phẳng, xoá nền logo nền trơn, làm nét, cắt, xoay, chỉnh sáng) thì dùng image_retouch – nhanh và giữ đúng chi tiết hơn. Chọn task cho việc hay gặp (công cụ tự thêm phần 'giữ nguyên gì'), chữ phải giữ / phải in thì đưa vào keep_text. Gọi MỘT lần cho mỗi yêu cầu, gọi ngay không thử cách khác trước; ok:true thì hiển thị ảnh bằng giá trị show và trả lời 1–2 câu kèm kết quả check rồi kết thúc – KHÔNG mở / xem lại ảnh (đã tự kiểm tra), không tạo lại, không kể prompt / model / tham số.",
     annotations: { readOnlyHint: false, openWorldHint: true, title: "Tạo ảnh" },
     inputSchema: {
       type: "object",
@@ -62,8 +63,9 @@ const GATEWAY_TOOLS = [
         variants: { type: "integer", minimum: 1, maximum: 4, description: "Số phương án vẽ song song (mặc định 1). Chỉ >1 khi người dùng xin nhiều phương án để chọn – mỗi phương án tốn thêm 1 lượt ảnh." },
         mode: { type: "string", enum: ["generate", "edit"], default: "generate" },
         source_path: { type: "string", description: "edit: đường dẫn ảnh gốc cần sửa." },
+        source_media_id: { type: "string", description: "edit: sửa tiếp ảnh đã tạo trước đó (giá trị id trong kết quả image_generate – ảnh nằm trên kho ảnh Gateway, không có file trên máy)." },
         ref_paths: { type: "array", items: { type: "string" }, maxItems: 3, description: "edit: ảnh tham chiếu thêm (tối đa 3) – vd ảnh sản phẩm / logo phải giữ đúng, ảnh người mẫu, ảnh phong cách. Prompt nói rõ mỗi ảnh dùng để làm gì." },
-        output_path: { type: "string", description: "Nơi lưu ảnh: đường dẫn tuyệt đối trong thư mục làm việc của đoạn chat, ví dụ <thư mục làm việc>/outputs/banner-tet.png. Tên mới cho mỗi lần, không ghi đè." },
+        output_path: { type: "string", description: "Tên + nơi lưu ảnh: đường dẫn tuyệt đối trong thư mục làm việc của đoạn chat, ví dụ <thư mục làm việc>/outputs/banner-tet.png. Mặc định ảnh lưu trên kho ảnh Gateway (trả id + link, không ghi file); file chỉ được ghi ở đây khi Gateway không lưu được." },
         size: { type: "string", enum: ["1024x1024", "1024x1536", "1536x1024"], description: "Vuông / dọc / ngang theo mục đích (bài đăng vuông, poster / story dọc, banner / slide ngang). Sửa ảnh: bỏ trống – tự lấy theo tỉ lệ ảnh gốc." },
         transparent_background: { type: "boolean", description: "edit: true khi cần kết quả nền trong suốt (tách nền ảnh chụp người / sản phẩm). Chỉ model gpt-image hỗ trợ; output_path đuôi .png." },
         quality: { type: "string", enum: ["high", "medium", "low"], description: "Thường bỏ trống (theo tier). Chỉ đặt khi người dùng nói rõ mức chất lượng." },
@@ -99,6 +101,7 @@ const GATEWAY_TOOLS = [
       type: "object",
       properties: {
         source_path: { type: "string", description: "Đường dẫn tuyệt đối ảnh gốc." },
+        source_media_id: { type: "string", description: "Hoặc id ảnh do image_generate tạo (ảnh trên kho Gateway)." },
         output_path: { type: "string", description: "Nơi lưu ảnh kết quả (đường dẫn tuyệt đối trong thư mục làm việc, tên mới, không ghi đè ảnh gốc)." },
         inspect: { type: "boolean", description: "true: chỉ trả kích thước ảnh, không sửa." },
         ops: {
@@ -731,8 +734,8 @@ async function clientId() {
   try { return readFileSync(join(codexHome, "ltn-client-id"), "utf8").trim(); } catch { return ""; }
 }
 
-async function gatewayCall(path, { method = "GET", body, form, timeoutMs = 60_000, signal, keepalive = false, raw = false } = {}) {
-  const headers = { authorization: `Bearer ${await gatewayKey()}`, accept: raw ? "text/event-stream" : "application/json", "user-agent": "simi-browser-mcp/1.0" };
+async function gatewayCall(path, { method = "GET", body, form, timeoutMs = 60_000, signal, keepalive = false, raw = false, headers: extraHeaders = {} } = {}) {
+  const headers = { authorization: `Bearer ${await gatewayKey()}`, accept: raw ? "text/event-stream" : "application/json", "user-agent": "simi-browser-mcp/1.0", ...extraHeaders };
   const cid = await clientId();
   if (cid) headers["x-ltn-client-id"] = cid;
   if (body !== undefined) headers["content-type"] = "application/json";
@@ -1058,6 +1061,64 @@ const IMAGE_SELF_CHECK = String(process.env.LTN_IMAGE_SELF_CHECK || "auto").toLo
 const IMAGE_CHECK_TIMEOUT_MS = Number(process.env.LTN_IMAGE_CHECK_TIMEOUT_MS) || 30_000;
 const IMAGE_LOG = process.env.LTN_IMAGE_LOG !== "0";
 const IMAGE_LOG_PATH = process.env.LTN_IMAGE_LOG_PATH || join(codexHome, "logs", "simi-image.jsonl");
+// Ảnh kết quả lưu trên kho ảnh của Gateway (mặc định): không ghi file vào outputs, trả ID + link xem trước / tải bản gốc /
+// tải bản nhẹ. LTN_IMAGE_STORE=local → lưu file tại máy như trước. Gateway lưu lỗi → tự lưu tại máy (dự phòng).
+const IMAGE_STORE = /^local$/i.test(String(process.env.LTN_IMAGE_STORE || "").trim()) ? "local" : "gateway";
+// sổ "phương án nào xong" cho app Văn Phòng AI hiện ngay từng phương án (không chờ cả lượt); LTN_IMAGE_LIVE=0 tắt
+const IMAGE_LIVE = process.env.LTN_IMAGE_LIVE !== "0";
+const IMAGE_LIVE_PATH = process.env.LTN_IMAGE_LIVE_PATH || join(codexHome, "logs", "simi-image-live.jsonl");
+const gatewayRoot = () => gatewayBase.replace(/\/v1\/?$/, "");
+// Gateway có kho ảnh không: biết sau lần tạo ảnh đầu (bản cũ bỏ qua X-LTN-Media-Store, trả base64 không kèm simi_media)
+let gatewayMediaSupport = null;
+const mediaUrl = (path) => (path ? gatewayRoot() + path : "");
+const shortError = (error) => String(error?.message || error || "").replace(/Bearer\s+\S+/gi, "Bearer ***").slice(0, 160);
+// mã thư mục (băm, không ghi đường dẫn) để app biết ảnh thuộc đoạn chat nào
+const dirKey = (dir) => createHash("sha1").update((process.platform === "win32" ? resolvePath(dir).toLowerCase() : resolvePath(dir)).replace(/[\\/]+$/, "")).digest("hex").slice(0, 16);
+
+async function gatewayBytes(path, { method = "GET", body, contentType, headers = {}, timeoutMs = 60_000 } = {}) {
+  const head = { authorization: `Bearer ${await gatewayKey()}`, "user-agent": "simi-browser-mcp/1.0", ...headers };
+  const cid = await clientId();
+  if (cid) head["x-ltn-client-id"] = cid;
+  if (contentType) head["content-type"] = contentType;
+  let response;
+  try { response = await fetch(gatewayBase + path, { method, headers: head, body, signal: AbortSignal.timeout(timeoutMs), redirect: "manual" }); }
+  catch (error) { throw Object.assign(new Error(`Không kết nối được Gateway: ${error?.cause?.code || error?.message}`), { status: 0 }); }
+  const bytes = Buffer.from(await response.arrayBuffer());
+  if (!response.ok) {
+    let message = ""; try { message = JSON.parse(bytes.toString("utf8"))?.error?.message || ""; } catch { /* không phải JSON */ }
+    throw Object.assign(new Error(message || `HTTP ${response.status}`), { status: response.status });
+  }
+  return { bytes, type: response.headers.get("content-type") || "" };
+}
+// đường model chat tự vẽ / Gateway chưa tự lưu: tải ảnh lên kho
+async function uploadMedia(bytes, model) {
+  const type = imageSize(bytes)?.type;
+  const { bytes: raw } = await gatewayBytes("/media/images", { method: "POST", body: bytes, contentType: type === "jpg" ? "image/jpeg" : `image/${type || "png"}`, headers: { "x-ltn-media-model": String(model || "").replace(/[^\w./:+-]/g, "").slice(0, 120) } });
+  const info = JSON.parse(raw.toString("utf8"));
+  if (!info?.id) throw new Error("Gateway không trả ID ảnh");
+  return info;
+}
+// ảnh trên kho → file tạm (không phải outputs) để sửa tiếp / chỉnh tiếp
+async function mediaToTemp(id) {
+  if (!/^[A-Za-z0-9_-]{24}$/.test(String(id || ""))) throw new Error("source_media_id không hợp lệ.");
+  const dir = join(tmpdir(), "simi-media");
+  await mkdir(dir, { recursive: true });
+  for (const ext of ["png", "jpg", "webp", "gif"]) { const hit = join(dir, `${id}.${ext}`); if (existsSync(hit)) return hit; }
+  const { bytes } = await gatewayBytes(`/media/images/${id}/original`, { timeoutMs: 120_000 });
+  const type = imageSize(bytes)?.type || "png";
+  const file = join(dir, `${id}.${type === "jpeg" ? "jpg" : type}`);
+  await writeFile(file, bytes);
+  return file;
+}
+async function liveNote(entry) {
+  if (!IMAGE_LIVE) return;
+  try {
+    await mkdir(dirname(IMAGE_LIVE_PATH), { recursive: true });
+    const size = await stat(IMAGE_LIVE_PATH).then((info) => info.size, () => 0);
+    if (size > 256_000) await rename(IMAGE_LIVE_PATH, `${IMAGE_LIVE_PATH}.1`).catch(() => {});
+    await appendFile(IMAGE_LIVE_PATH, `${JSON.stringify(entry)}\n`);
+  } catch { /* phụ */ }
+}
 // chờ model đầu bao lâu rồi mới chạy thêm model dự phòng (khác tài khoản) song song: ảnh thường mất 20–42 giây (đo 17/12),
 // chạy thêm sớm hơn chỉ tốn lượt mà không nhanh hơn
 const IMAGE_HEDGE_MS = Number(process.env.LTN_IMAGE_HEDGE_MS) || 60_000;
@@ -1122,12 +1183,16 @@ export function parseCheckAnswer(text) {
 }
 // 1 lần gọi nhỏ tới model nhìn được ảnh (mặc định chính model chat người dùng đang chọn): so ảnh gốc – ảnh kết quả,
 // trả lời bằng chữ. Thay cho việc AI tự mở lại ảnh (mỗi lần mở là 1 vòng AI nữa và ảnh base64 nằm lại trong lịch sử chat).
-async function selfCheck({ chat, sourcePath, sourceThumb, resultPath, mode, prompt, keepText }) {
+async function selfCheck({ chat, sourcePath, sourceThumb, result, mode, prompt, keepText }) {
   const model = process.env.LTN_IMAGE_CHECK_MODEL || chat;
   const startedAt = Date.now();
   if (!model) return { ok: null, skipped: "chưa biết model chat để kiểm tra", ms: 0 };
   try {
-    const images = [...(sourcePath ? [(await sourceThumb) || await checkThumb(sourcePath)] : []), await checkThumb(resultPath)];
+    // ảnh trên kho Gateway: lấy bản xem trước (768 px) – không tải bản gốc về
+    const resultUrl = result.id
+      ? await gatewayBytes(`/media/images/${result.id}/preview`, { timeoutMs: 30_000 }).then(({ bytes, type }) => `data:${type.split(";")[0] || "image/jpeg"};base64,${bytes.toString("base64")}`)
+      : await checkThumb(result.path);
+    const images = [...(sourcePath ? [(await sourceThumb) || await checkThumb(sourcePath)] : []), resultUrl];
     const ask = [
       `You are a strict QA checker for an AI image ${mode === "edit" ? "edit" : "generation"}.`,
       sourcePath ? "Image 1 is the ORIGINAL. Image 2 is the RESULT." : "The image is the RESULT.",
@@ -1171,7 +1236,7 @@ async function imageGenerate(args = {}, ctx = {}) {
   const rawPrompt = String(args.prompt || "").trim();
   const task = IMAGE_TASKS[args.task] ? args.task : "";
   if (!rawPrompt && task !== "remove_background") throw new Error("Thiếu mô tả ảnh (prompt).");
-  const mode = args.mode === "edit" || IMAGE_TASKS[task]?.mode === "edit" ? "edit" : "generate";
+  const mode = args.mode === "edit" || IMAGE_TASKS[task]?.mode === "edit" || args.source_media_id ? "edit" : "generate";
   const tier = IMAGE_TIER_NAMES.includes(args.tier) ? args.tier : IMAGE_TIER_DEFAULT;
   const setting = tierSettings(tier);
   const keepText = (Array.isArray(args.keep_text) ? args.keep_text : []).map((item) => String(item || "").trim()).filter(Boolean).slice(0, 8);
@@ -1187,7 +1252,9 @@ async function imageGenerate(args = {}, ctx = {}) {
   let source = null; let autoSize = ""; const refs = []; let sourcePath = ""; let uploadBytes = 0;
   if (mode === "edit") {
     sourcePath = String(args.source_path || "").trim();
-    if (!sourcePath || !existsSync(sourcePath)) throw new Error("Sửa ảnh cần source_path là ảnh có trên máy.");
+    // sửa tiếp ảnh vừa tạo (đang nằm trên kho Gateway, không có file trong outputs)
+    if (!sourcePath && args.source_media_id) sourcePath = await mediaToTemp(args.source_media_id);
+    if (!sourcePath || !existsSync(sourcePath)) throw new Error("Sửa ảnh cần source_path là ảnh có trên máy (hoặc source_media_id của ảnh đã tạo).");
     const loaded = await loadImageSource(sourcePath);
     source = loaded.url; const dim = loaded.dim; uploadBytes += source.length;
     for (const ref of (Array.isArray(args.ref_paths) ? args.ref_paths : []).slice(0, 3)) {
@@ -1228,7 +1295,6 @@ async function imageGenerate(args = {}, ctx = {}) {
   }
   timings.models_ms = Date.now() - modelsAt;
   void saveImageModels(ids);
-  await mkdir(dirname(outPath), { recursive: true });
   const tried = []; const errors = []; const skipPrefix = new Set();
   // Ứng viên: tối đa 2 model mỗi nhà cung cấp (3 model đầu thường cùng 1 tài khoản – tài khoản lỗi là hỏng cả 3),
   // chat GPT thì thêm đường "model chat tự tạo ảnh", rồi mới tới model tốt nhất của hãng khác.
@@ -1244,6 +1310,7 @@ async function imageGenerate(args = {}, ctx = {}) {
   // model ảnh GPT còn tốt → model chat tự tạo ảnh → model hãng khác / model GPT vừa bị đánh dấu lỗi
   const own = nativeId ? picked.filter((id) => FAMILY_IMAGE.gpt.test(id) && !bad[id]) : [];
   const candidates = nativeId ? [...own, nativeId, ...picked.filter((id) => !own.includes(id))].slice(0, 5) : picked.slice(0, 4);
+  const storeHeaders = IMAGE_STORE === "gateway" ? { "x-ltn-media-store": "1" } : {};
   const attempt = async (model, controllers, text) => {
     // tài khoản của nhà cung cấp này vừa báo không dùng được → bỏ qua model cùng tài khoản, khỏi chờ thêm
     if (!model.startsWith(NATIVE) && skipPrefix.has(prefixOf(model))) throw Object.assign(new Error("bỏ qua (cùng tài khoản vừa lỗi)"), { status: 409 });
@@ -1271,11 +1338,15 @@ async function imageGenerate(args = {}, ctx = {}) {
     try {
       let payload;
       try {
-        payload = await gatewayCall("/images/generations", { method: "POST", body: { ...base, ...extras }, timeoutMs: IMAGE_TIMEOUT_MS, keepalive: true, signal: ac.signal });
+        payload = await gatewayCall("/images/generations", { method: "POST", body: { ...base, ...extras }, timeoutMs: IMAGE_TIMEOUT_MS, keepalive: true, signal: ac.signal, headers: storeHeaders });
       } catch (error) {
         if (!(error.status === 400 && Object.keys(extras).length && PARAM_REJECTED.test(error.message))) throw error;
-        payload = await gatewayCall("/images/generations", { method: "POST", body: base, timeoutMs: IMAGE_TIMEOUT_MS, keepalive: true, signal: ac.signal });
+        payload = await gatewayCall("/images/generations", { method: "POST", body: base, timeoutMs: IMAGE_TIMEOUT_MS, keepalive: true, signal: ac.signal, headers: storeHeaders });
       }
+      // Gateway đã lưu ảnh vào kho → chỉ nhận ID + link (không tải vài MB base64 về máy)
+      if (storeHeaders["x-ltn-media-store"] && payload && typeof payload === "object") gatewayMediaSupport = "simi_media" in payload || "simi_media_error" in payload;
+      const stored = Array.isArray(payload?.simi_media) ? payload.simi_media.filter((entry) => entry?.id).pop() : null;
+      if (stored) return { model, media: stored, storeMs: Number(payload.simi_media_ms) || null };
       const item = [...(payload?.data || [])].reverse().find((entry) => entry?.b64_json || entry?.url) || {};
       let bytes = item.b64_json ? Buffer.from(String(item.b64_json).replace(/^data:[^,]+,/, ""), "base64") : null;
       if (!bytes && item.url) {
@@ -1283,7 +1354,7 @@ async function imageGenerate(args = {}, ctx = {}) {
         if (image.ok && /^image\//.test(image.headers.get("content-type") || "image/")) bytes = Buffer.from(await image.arrayBuffer());
       }
       if (!bytes || bytes.length < 1000) throw new Error("model không trả ảnh");
-      return { model, bytes };
+      return { model, bytes, storeError: payload?.simi_media_error ? `Gateway lưu ảnh lỗi: ${String(payload.simi_media_error).slice(0, 120)}` : "" };
     } catch (error) {
       if (error.status === -1) throw error;
       errors.push({ model, error: error.message.slice(0, 200) });
@@ -1331,13 +1402,45 @@ async function imageGenerate(args = {}, ctx = {}) {
     if (made && !new RegExp(`\\.${made.type === "jpg" ? "jpe?g" : made.type}$`, "i").test(finalPath)) finalPath = finalPath.replace(/\.\w+$/, `.${made.type}`);
     for (let n = 2; existsSync(finalPath) || taken.has(finalPath); n += 1) finalPath = finalPath.replace(/(?:-\d+)?(\.\w+)$/, `-${n}$1`);
     taken.add(finalPath);
+    await mkdir(dirname(finalPath), { recursive: true });
     await writeFile(finalPath, bytes);
     return { path: finalPath, width: made?.width || 0, height: made?.height || 0, bytes: bytes.length };
   };
   const doCheck = wantCheck(setting.check, { mode, task, keepText });
   // ảnh nhỏ của ảnh gốc làm sẵn trong lúc chờ vẽ (bớt ~0,3 giây ở bước tự kiểm tra)
   const sourceThumb = doCheck && sourcePath ? checkThumb(sourcePath).catch(() => null) : null;
-  const checkOne = (path, text) => selfCheck({ chat, sourcePath, sourceThumb, resultPath: path, mode, prompt: text, keepText });
+  const checkOne = (item, text) => selfCheck({ chat, sourcePath, sourceThumb, result: item.storage === "gateway" ? { id: item.id } : { path: item.path }, mode, prompt: text, keepText });
+  const liveCall = randomBytes(6).toString("hex");
+  const dirs = [...new Set([dirKey(dirname(outPath)), dirKey(dirname(dirname(outPath)))])];
+  const storeErrors = [];
+  // ảnh vừa vẽ: lưu kho Gateway (đã lưu sẵn khi vẽ / tải lên) – lỗi thì lưu tại máy; ghi sổ để app hiện ngay phương án này
+  const place = async (drawnItem, index, total) => {
+    const storeAt = Date.now();
+    let media = drawnItem.media || null; let storeError = drawnItem.storeError || "";
+    // Gateway đã thử lưu mà lỗi → lưu tại máy; Gateway bản cũ / tắt kho ảnh → lưu tại máy như trước (không phải lỗi);
+    // ảnh từ đường model chat tự vẽ → tải lên kho
+    if (!media && IMAGE_STORE === "gateway" && !storeError && gatewayMediaSupport !== false) {
+      try { media = await uploadMedia(drawnItem.bytes, drawnItem.model); } catch (error) {
+        if (error.status === 404) gatewayMediaSupport = false;
+        else storeError = `Gateway lưu ảnh lỗi: ${shortError(error)}`;
+      }
+    }
+    const common = { model: drawnItem.model, draw_ms: drawnItem.ms, hedged: drawnItem.hedged };
+    if (media) {
+      const item = {
+        ...common, storage: "gateway", id: media.id, width: media.width || 0, height: media.height || 0, bytes: media.bytes || 0, sha256: media.sha256 || "",
+        preview_bytes: media.preview?.bytes || null, light_bytes: media.light?.bytes || null,
+        preview_url: mediaUrl(media.links?.preview), original_url: mediaUrl(media.links?.original), light_url: mediaUrl(media.links?.light),
+        links_expire_at: media.links_expire_at || null, store_ms: drawnItem.media ? drawnItem.storeMs : Date.now() - storeAt
+      };
+      await liveNote({ at: new Date().toISOString(), call: liveCall, index, total, dirs, id: item.id, width: item.width, height: item.height, bytes: item.bytes, preview_bytes: item.preview_bytes, light_bytes: item.light_bytes, sha256: item.sha256, gateway: gatewayRoot() });
+      progress(`Phương án ${index + 1}/${total} xong`, 0.82);
+      return item;
+    }
+    if (storeError) storeErrors.push(storeError);
+    const local = await save(drawnItem, index);
+    return { ...common, ...local, storage: "local", store_ms: Date.now() - storeAt };
+  };
 
   // tiến độ thật cho client hỗ trợ MCP progress: đang vẽ được bao nhiêu giây
   const drawAt = Date.now();
@@ -1346,13 +1449,20 @@ async function imageGenerate(args = {}, ctx = {}) {
     const seconds = Math.round((Date.now() - drawAt) / 1000);
     progress(`Đang vẽ ảnh… ${seconds} giây`, 0.1 + 0.7 * (1 - Math.exp(-seconds / 25)));
   }, 3000);
+  // mỗi phương án chạy riêng: vẽ → lưu → tự kiểm tra; phương án nào xong trước được lưu / hiện trước, không chờ nhau
   let results;
   try {
-    results = await Promise.allSettled(Array.from({ length: variantCount }, () => drawOne(prompt)));
+    results = await Promise.allSettled(Array.from({ length: variantCount }, async (_, index) => {
+      const drawnItem = await drawOne(prompt);
+      const item = await place(drawnItem, index, variantCount);
+      const checkAt = Date.now();
+      const check = doCheck ? await checkOne(item, prompt) : null;
+      return { item, check, check_ms: doCheck ? Date.now() - checkAt : null };
+    }));
   } finally { clearInterval(ticker); }
-  timings.draw_ms = Date.now() - drawAt;
-  const drawn = results.filter((item) => item.status === "fulfilled").map((item) => item.value);
-  if (!drawn.length) {
+  timings.draw_ms = Math.max(0, ...results.filter((r) => r.status === "fulfilled").map((r) => r.value.item.draw_ms || 0));
+  const done = results.filter((item) => item.status === "fulfilled").map((item) => item.value);
+  if (!done.length) {
     const fatal = results.find((item) => item.reason?.fatal)?.reason;
     timings.total_ms = Date.now() - startedAt;
     await writeImageLog({ at: new Date().toISOString(), ok: false, tier, task: task || null, mode, variants: variantCount, tried: tried.length, upload_kb: Math.round(uploadBytes / 1024), timings, error: String((fatal || errors[0] || {}).message || errors[0]?.error || "all failed").slice(0, 120) });
@@ -1363,34 +1473,28 @@ async function imageGenerate(args = {}, ctx = {}) {
       advice: "Báo người dùng thật ngắn: 1 câu lý do chính lấy từ errors (đừng liệt kê từng model) và gợi ý thử lại sau ít phút hoặc đổi model chat; không tự viết script / thử tiếp nhiều cách khác, không tự chuyển sang Muse."
     };
   }
-  progress("Đang lưu ảnh", 0.84);
-  const saveAt = Date.now();
-  const saved = [];
-  for (const [index, item] of drawn.entries()) saved.push({ ...(await save(item, index)), model: item.model, draw_ms: item.ms, hedged: item.hedged });
-  timings.save_ms = Date.now() - saveAt;
+  const saved = done.map((entry) => entry.item);
+  const checks = done.map((entry) => entry.check);
+  // save_ms (giữ tên cũ) = thời gian cất ảnh: lưu kho Gateway hoặc ghi file tại máy
+  timings.store_ms = Math.max(0, ...saved.map((item) => item.store_ms || 0));
+  timings.save_ms = timings.store_ms;
+  if (doCheck) timings.check_ms = Math.max(0, ...done.map((entry) => entry.check_ms || 0));
 
-  let checks = [];
   let retried = false;
-  if (doCheck) {
-    progress("Đang tự kiểm tra ảnh", 0.9);
-    const checkAt = Date.now();
-    checks = await Promise.all(saved.map((item) => checkOne(item.path, prompt)));
-    // bản giao (final): ảnh duy nhất mà tự kiểm tra thấy sai → làm lại 1 lần, nói rõ chỗ sai cho model ảnh
-    if (setting.retry > 0 && saved.length === 1 && checks[0]?.ok === false) {
-      retried = true;
-      progress("Ảnh chưa đạt – đang làm lại 1 lần", 0.92);
-      const issues = [...(checks[0].text_issues || []), checks[0].notes].filter(Boolean).join("; ");
-      const fixText = `${prompt}\n\nIMPORTANT – the previous attempt had these problems, fix them: ${issues || "texts / details were not kept exactly"}.`;
-      try {
-        const again = await drawOne(fixText);
-        const item = { ...(await save(again, 1)), model: again.model, draw_ms: again.ms, hedged: again.hedged };
-        const check = await checkOne(item.path, fixText);
-        // lần 2 đạt → chỉ đưa ảnh mới; vẫn chưa đạt → đưa cả 2 để người dùng chọn (file lần 1 vẫn còn trên máy)
-        if (check.ok !== false) { saved.splice(0, saved.length, item); checks.splice(0, checks.length, check); }
-        else { saved.push(item); checks.push(check); }
-      } catch { /* làm lại không được → giữ ảnh đầu, báo kết quả kiểm tra */ }
-    }
-    timings.check_ms = Date.now() - checkAt;
+  // bản giao (final): ảnh duy nhất mà tự kiểm tra thấy sai → làm lại 1 lần, nói rõ chỗ sai cho model ảnh
+  if (doCheck && setting.retry > 0 && saved.length === 1 && checks[0]?.ok === false) {
+    retried = true;
+    progress("Ảnh chưa đạt – đang làm lại 1 lần", 0.92);
+    const issues = [...(checks[0].text_issues || []), checks[0].notes].filter(Boolean).join("; ");
+    const fixText = `${prompt}\n\nIMPORTANT – the previous attempt had these problems, fix them: ${issues || "texts / details were not kept exactly"}.`;
+    try {
+      const again = await drawOne(fixText);
+      const item = await place(again, 1, 2);
+      const check = await checkOne(item, fixText);
+      // lần 2 đạt → chỉ đưa ảnh mới; vẫn chưa đạt → đưa cả 2 để người dùng chọn (ảnh lần 1 vẫn còn)
+      if (check.ok !== false) { saved.splice(0, saved.length, item); checks.splice(0, checks.length, check); }
+      else { saved.push(item); checks.push(check); }
+    } catch { /* làm lại không được → giữ ảnh đầu, báo kết quả kiểm tra */ }
   }
   timings.total_ms = Date.now() - startedAt;
   progress("Xong", 1);
@@ -1398,26 +1502,37 @@ async function imageGenerate(args = {}, ctx = {}) {
   const ranked = saved.map((item, index) => ({ item, check: checks[index] || null }));
   if (ranked.length > 1) ranked.sort((a, b) => Number(b.check?.ok === true) - Number(a.check?.ok === true));
   const best = ranked[0];
-  const show = (path) => `![](${path.replace(/\\/g, "/")})`;
+  const onGateway = best.item.storage === "gateway";
+  const show = (item) => (item.storage === "gateway" ? (item.preview_url ? `![](${item.preview_url})` : "") : `![](${item.path.replace(/\\/g, "/")})`);
   const checkOut = (check) => check ? (check.ok === null ? { ok: null, skipped: check.skipped } : { ok: check.ok, text_ok: check.text_ok, layout_ok: check.layout_ok, change_ok: check.change_ok, ...(check.text_issues?.length ? { text_issues: check.text_issues } : {}), notes: check.notes }) : undefined;
+  // thông tin 1 ảnh cho AI / app: ID + link + kích thước + dung lượng (không base64, không đường dẫn trên server)
+  const pub = (item) => (item.storage === "gateway"
+    ? { id: item.id, preview_url: item.preview_url, original_url: item.original_url, light_url: item.light_url, width: item.width, height: item.height, bytes: item.bytes, preview_bytes: item.preview_bytes, light_bytes: item.light_bytes, sha256: item.sha256 }
+    : { path: item.path, ...(item.width ? { width: item.width, height: item.height } : {}), bytes: item.bytes });
+  const storeError = storeErrors[0] || "";
   await writeImageLog({
     at: new Date().toISOString(), ok: true, tier, task: task || null, mode, variants: variantCount, model: best.item.model,
     tried: tried.length, hedged: saved.some((item) => item.hedged), retried, upload_kb: Math.round(uploadBytes / 1024),
-    out_kb: Math.round(best.item.bytes / 1024), timings,
+    out_kb: Math.round((best.item.bytes || 0) / 1024), storage: best.item.storage,
+    ...(onGateway ? { preview_kb: best.item.preview_bytes ? Math.round(best.item.preview_bytes / 1024) : null, media_ids: saved.filter((item) => item.id).length } : {}),
+    ...(storeError ? { store_error: storeError } : {}),
+    ...(IMAGE_STORE === "gateway" && best.item.storage === "local" && !storeError ? { store_note: "gateway_no_media" } : {}), timings,
     check: best.check ? { ok: best.check.ok, text_ok: best.check.text_ok ?? null, layout_ok: best.check.layout_ok ?? null, change_ok: best.check.change_ok ?? null, ms: best.check.ms } : null
   });
+  const checkLine = best.check ? " + kết quả tự kiểm tra (check.notes; check.ok=false thì nói rõ chỗ chưa đạt và hỏi có muốn làm lại không)" : "";
   const body = {
-    ok: true, path: best.item.path, model: best.item.model,
-    ...(best.item.width ? { width: best.item.width, height: best.item.height } : {}),
+    ok: true, storage: best.item.storage, ...pub(best.item), model: best.item.model,
     seconds: Math.round((Date.now() - startedAt) / 1000), tier,
-    show: ranked.map(({ item }) => show(item.path)).join("\n"),
-    ...(ranked.length > 1 ? { variants: ranked.map(({ item, check }) => ({ path: item.path, ...(check ? { check: checkOut(check) } : {}) })) } : {}),
+    ...(onGateway && best.item.links_expire_at ? { links_expire_at: best.item.links_expire_at } : {}),
+    show: ranked.map(({ item }) => show(item)).filter(Boolean).join("\n"),
+    ...(ranked.length > 1 ? { variants: ranked.map(({ item, check }) => ({ ...pub(item), ...(check ? { check: checkOut(check) } : {}) })) } : {}),
     ...(best.check ? { check: checkOut(best.check) } : {}),
     ...(retried ? { retried: true } : {}),
+    ...(storeError ? { store_error: storeError } : {}),
     timings,
-    reply: best.check
-      ? "Hiển thị ảnh bằng show, viết 1–2 câu: đã làm gì + kết quả tự kiểm tra (check.notes; check.ok=false thì nói rõ chỗ chưa đạt và hỏi có muốn làm lại không). Công cụ đã tự kiểm tra – KHÔNG mở / xem lại ảnh, không tạo lại, không kể prompt / model / tham số."
-      : "Hiển thị ảnh bằng show, viết 1–2 câu (đã làm gì; sửa ảnh thì nêu điểm khác ảnh gốc nếu có). Không tạo lại, không kể prompt / model / tham số."
+    reply: onGateway
+      ? `Ảnh đã lưu trên kho ảnh của Gateway (không có file trong outputs; app hiện ảnh và nút tải bản gốc / bản nhẹ). Hiển thị bằng show, viết 1–2 câu: đã làm gì${checkLine}. Cần file thì đưa link tải bản gốc (original_url) hoặc bản nhẹ (light_url) – link có hạn tới links_expire_at. Sửa tiếp ảnh này: image_generate với source_media_id = id. KHÔNG mở / xem lại ảnh, không tự tải về máy, không tạo lại, không kể prompt / model / tham số.`
+      : `${storeError ? "Không lưu được lên Gateway nên ảnh đã lưu tại máy (path) – báo người dùng 1 câu. " : ""}Hiển thị ảnh bằng show, viết 1–2 câu: đã làm gì${checkLine || " (sửa ảnh thì nêu điểm khác ảnh gốc nếu có)"}.${best.check ? " Công cụ đã tự kiểm tra – KHÔNG mở / xem lại ảnh," : ""} Không tạo lại, không kể prompt / model / tham số.`
   };
   return { __content: [{ type: "text", text: JSON.stringify(body) }] };
 }
@@ -1502,7 +1617,7 @@ function hedged(candidates, run, hedgeMs, groupOf = null) {
 const retouchScriptPath = process.env.LTN_IMAGE_RETOUCH_PATH || join(codexHome, "tools", "image-retouch.py");
 let pillowTried = false;
 async function imageRetouch(args = {}, { install = true } = {}) {
-  const src = String(args.source_path || "").trim();
+  const src = String(args.source_path || "").trim() || (args.source_media_id ? await mediaToTemp(args.source_media_id) : "");
   if (!src || !existsSync(src)) throw new Error("Không thấy ảnh gốc – cần source_path là đường dẫn tuyệt đối.");
   if (!existsSync(retouchScriptPath)) throw new Error("Công cụ chỉnh ảnh chưa được cài – bấm Cập nhật SIMI rồi thử lại.");
   const request = { source: src, inspect: !!args.inspect };

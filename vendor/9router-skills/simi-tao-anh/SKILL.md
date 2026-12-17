@@ -40,7 +40,9 @@ Logo chữ đen nền màu → chữ trắng nền trong suốt:
 
 2. Chữ / logo phải giữ nguyên (sửa ảnh) hoặc phải in đúng (tạo ảnh) → `keep_text`, mỗi dòng
    đúng từng ký tự có dấu (đọc từ ảnh gốc), vd `["MÁY HÚT BỤI UQ Q5", "Giá: 2.490.000đ"]`.
-3. `output_path` tuyệt đối: `<thư mục làm việc>/outputs/<ten-ngan-khong-dau>.png`, tên mới mỗi lần.
+3. `output_path` tuyệt đối: `<thư mục làm việc>/outputs/<ten-ngan-khong-dau>.png`, tên mới mỗi lần. Mặc định ảnh lưu
+   trên kho ảnh Gateway: kết quả có `id`, `preview_url`, `original_url`, `light_url` – không có file trong outputs;
+   chỉ khi Gateway lưu lỗi mới có `path` tại máy (`store_error` nói lý do). Sửa tiếp ảnh đó: `source_media_id` = `id`.
    Sửa ảnh: bỏ trống `size` (tự giữ tỉ lệ ảnh gốc). Ảnh mới: `size` vuông / dọc / ngang theo mục đích.
 4. Mức ảnh `tier`: bỏ trống = `balanced` (mặc định). `preview` khi user cần nháp xem nhanh;
    `final` cho bản in / đăng chính thức (tự kiểm tra kỹ, sai thì tự làm lại 1 lần).
@@ -70,7 +72,7 @@ Logo chữ đen nền màu → chữ trắng nền trong suốt:
 
 ## Xong khi
 
-- Có file ảnh trong `outputs/` (`ok:true`), đã hiện bằng giá trị `show` (`![](đường dẫn)`),
+- Có ảnh (`ok:true`: `id` trên kho Gateway, hoặc file tại máy khi Gateway lỗi), đã hiện bằng giá trị `show`,
   trả lời **1–2 câu**: đã làm gì + kết quả tự kiểm tra; rồi **kết thúc lượt** – không tạo lại,
   không kể prompt, model, tham số.
 - Lỗi: 1 câu lý do chính + gợi ý (thử lại sau ít phút / đổi model chat); không thử tiếp nhiều cách, không chuyển sang Muse.

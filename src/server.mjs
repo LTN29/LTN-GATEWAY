@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { Readable } from "node:stream";
 import { resolve } from "node:path";
 import { readFile } from "node:fs/promises";
-import { readdirSync } from "node:fs";
+import { createReadStream, readdirSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { config, loadTeams } from "./config.mjs";
 import { authenticatePrincipal } from "./auth.mjs";
@@ -41,6 +41,7 @@ import { applyReasoningPolicy } from "./reasoning-policy.mjs";
 import { budgetChanged, budgetResponsesPayload } from "./request-budget.mjs";
 import { createStageTimer } from "./stage-timer.mjs";
 import { mediaTimings } from "./media-timings.mjs";
+import { MEDIA_VARIANTS, createMediaStore, mediaConfigFromEnv } from "./media-store.mjs";
 import { acquireHeavy, heavyBytes } from "./fair-queue.mjs";
 import { TOOL_GROUPS_HINT, currentUserText, enforceByteBudget, selectToolGroups, trimChanged, trimConfig, trimHistory } from "./payload-trim.mjs";
 import { createSseNamespaceRestorer, flattenNamespaceTools, restoreNamespaceCalls } from "./tool-namespaces.mjs";
@@ -628,6 +629,109 @@ async function proxyModels(req, res, rawKey, principal, id) {
 
 const CAPABILITY_KEEPALIVE_MS = Math.max(200, Number(process.env.CAPABILITY_KEEPALIVE_MS) || 15000);
 
+// ---------- kho ảnh Gateway (ảnh công cụ tạo / sửa) ----------
+const mediaStore = createMediaStore(mediaConfigFromEnv(), { log: jsonLog });
+export function gatewayMediaStore() { return mediaStore; }
+
+function sendMediaFile(res, meta, variant, { download = false, cacheSeconds = 0 } = {}) {
+  const file = mediaStore.fileOf(meta, variant);
+  const name = `simi-${meta.id.slice(0, 8)}-${variant === "original" ? "goc" : variant === "light" ? "nhe" : "xem-truoc"}.${file.ext}`;
+  res.writeHead(200, {
+    "content-type": file.type,
+    "content-length": file.bytes,
+    "cache-control": cacheSeconds > 0 ? `private, max-age=${cacheSeconds}` : "private, no-store",
+    "x-content-type-options": "nosniff",
+    "content-disposition": `${download ? "attachment" : "inline"}; filename="${name}"`,
+    ...(variant === "original" ? { "x-simi-media-sha256": meta.sha256 } : {}),
+    ...(file.fallback ? { "x-simi-media-fallback": "original" } : {})
+  });
+  createReadStream(file.path).on("error", () => res.destroy()).pipe(res);
+}
+
+// GET /v1/media/i/<id>/<loại>?e=<hạn>&s=<chữ ký> – link ký cho thẻ <img> / trình duyệt (không cần header xác thực)
+async function handleSignedMedia(req, res, parsedUrl, id) {
+  const [, , , , mediaId, variant] = parsedUrl.pathname.split("/");
+  try {
+    const meta = await mediaStore.verify(mediaId, variant, parsedUrl.searchParams.get("e"), parsedUrl.searchParams.get("s"));
+    const left = Number(parsedUrl.searchParams.get("e")) - Math.floor(Date.now() / 1000);
+    sendMediaFile(res, meta, variant, { download: parsedUrl.searchParams.get("dl") === "1", cacheSeconds: Math.max(0, Math.min(left, 86400)) });
+    void mediaStore.touch(meta);
+    jsonLog("media_access", { requestId: id, mediaId: meta.id, variant, auth: "signed", status: 200 });
+  } catch (error) {
+    const status = error.statusCode || 500;
+    jsonLog("media_access", { requestId: id, mediaId: /^[A-Za-z0-9_-]{24}$/.test(mediaId || "") ? mediaId : "", variant: MEDIA_VARIANTS.includes(variant) ? variant : "", auth: "signed", status });
+    sendJson(res, status, openAiError(status >= 500 ? "Lỗi kho ảnh" : error.message, status === 404 ? "not_found_error" : "permission_error"));
+  }
+}
+
+// /v1/media/images (POST tải ảnh lên) · /v1/media/images/<id> (thông tin + link mới) · /<id>/<loại> (tải ảnh) · /<id>/links (POST link mới)
+// – chỉ người cùng team với người tạo ảnh
+async function handleMediaApi(req, res, principal, parsedUrl, id) {
+  if (!mediaStore.enabled) {
+    sendJson(res, 404, openAiError("Kho ảnh Gateway đang tắt (MEDIA_STORE_ENABLED=false).", "not_found_error"));
+    return;
+  }
+  const parts = parsedUrl.pathname.split("/").filter(Boolean);
+  const team = principal.team?.code;
+  if (req.method === "POST" && parts.length === 3) {
+    const contentType = String(req.headers["content-type"] || "");
+    if (!/^image\/|application\/octet-stream/i.test(contentType)) {
+      sendJson(res, 415, openAiError("Gửi ảnh dạng nhị phân (Content-Type image/png, image/jpeg…).", "invalid_request_error"));
+      return;
+    }
+    const startedAt = Date.now();
+    const bytes = await readBody(req, mediaStore.config.maxImageBytes + 1);
+    const meta = await mediaStore.save(bytes, { team, userId: principal.userId, principalType: principal.principalType, source: "upload", model: req.headers["x-ltn-media-model"] });
+    jsonLog("media_stored", { requestId: id, mediaId: meta.id, team, userId: principal.userId, source: "upload", bytes: meta.bytes, previewBytes: meta.preview?.bytes || 0, lightBytes: meta.light?.bytes || 0, variantMs: meta.variantMs, storeMs: Date.now() - startedAt, ...(meta.variantError ? { variantError: meta.variantError } : {}) });
+    sendJson(res, 201, await mediaStore.describe(meta));
+    return;
+  }
+  const mediaId = parts[3]; const tail = parts[4] || "";
+  const meta = await mediaStore.read(mediaId);
+  const deny = (status, message) => {
+    jsonLog("media_access", { requestId: id, mediaId: /^[A-Za-z0-9_-]{24}$/.test(mediaId || "") ? mediaId : "", variant: tail, auth: "key", team, status });
+    sendJson(res, status, openAiError(message, status === 404 ? "not_found_error" : "permission_error"));
+  };
+  if (!meta) return deny(404, "Ảnh không tồn tại hoặc đã bị dọn.");
+  if (meta.team !== team) return deny(403, "Ảnh thuộc team khác – tài khoản này không có quyền xem.");
+  if (req.method === "GET" && parts.length === 4) { sendJson(res, 200, await mediaStore.describe(meta)); return; }
+  if (req.method === "POST" && parts.length === 5 && tail === "links") { sendJson(res, 200, await mediaStore.describe(meta)); return; }
+  if (req.method === "GET" && parts.length === 5 && MEDIA_VARIANTS.includes(tail)) {
+    sendMediaFile(res, meta, tail, { download: parsedUrl.searchParams.get("download") === "1" });
+    void mediaStore.touch(meta);
+    jsonLog("media_access", { requestId: id, mediaId: meta.id, variant: tail, auth: "key", team, status: 200 });
+    return;
+  }
+  sendJson(res, 404, openAiError("Không tìm thấy route", "not_found_error"));
+}
+
+// Kết quả tạo / sửa ảnh (client gửi X-LTN-Media-Store: 1): lưu từng ảnh vào kho, thêm simi_media (ID + link) và bỏ
+// b64_json (client không phải tải vài MB về). Lưu lỗi → giữ nguyên kết quả gốc + simi_media_error để client lưu tại máy.
+async function storeGeneratedImages(captured, { req, principal, id, upstreamPath }) {
+  const startedAt = Date.now();
+  let payload;
+  try { payload = JSON.parse(captured.toString("utf8")); } catch { return captured; }
+  if (!Array.isArray(payload?.data) || !payload.data.some((item) => item?.b64_json)) return captured;
+  const model = req._ltnMediaModel || "";
+  try {
+    const media = [];
+    for (const [index, item] of payload.data.entries()) {
+      if (!item?.b64_json) continue;
+      const bytes = Buffer.from(String(item.b64_json).replace(/^data:[^,]+,/, ""), "base64");
+      const meta = await mediaStore.save(bytes, { team: principal.team?.code, userId: principal.userId, principalType: principal.principalType, source: upstreamPath.includes("/edits") ? "edit" : "generate", model });
+      media.push({ index, ...(await mediaStore.describe(meta)) });
+      jsonLog("media_stored", { requestId: id, mediaId: meta.id, team: principal.team?.code, userId: principal.userId, source: "generate", model: meta.model, bytes: meta.bytes, previewBytes: meta.preview?.bytes || 0, lightBytes: meta.light?.bytes || 0, variantMs: meta.variantMs, ...(meta.variantError ? { variantError: meta.variantError } : {}) });
+      if (req.headers["x-ltn-media-keep-b64"] !== "1") delete item.b64_json;
+    }
+    payload.simi_media = media;
+    payload.simi_media_ms = Date.now() - startedAt;
+  } catch (error) {
+    jsonLog("media_store_failed", { requestId: id, team: principal.team?.code, reason: String(error.message || error).slice(0, 200) });
+    payload.simi_media_error = String(error.message || error).slice(0, 200);
+  }
+  return Buffer.from(JSON.stringify(payload));
+}
+
 async function proxyCapability(req, res, rawKey, principal, id, upstreamPath) {
   // Combo membership only restricts conversational APIs. Other capability APIs
   // (media, web, embeddings, model lists) are forwarded unchanged to 9Router.
@@ -714,6 +818,11 @@ async function proxyCapability(req, res, rawKey, principal, id, upstreamPath) {
     try { captured = Buffer.from(await upstream.arrayBuffer()); } catch (error) {
       endKeepAlive(502, { error: { message: "Mất kết nối tới dịch vụ ảnh khi đang nhận kết quả: " + String(error.message || error).slice(0, 300) } });
       return;
+    }
+    if (upstream.ok && mediaStore.enabled && req.headers["x-ltn-media-store"] === "1" &&
+        /^\/v1\/images\/(generations|edits)$/.test(upstreamPath.split("?")[0])) {
+      req._ltnMediaModel = (String(body || "").slice(0, 4000).match(/"model"\s*:\s*"([^"\\]{1,160})"/) || [])[1] || "";
+      captured = await storeGeneratedImages(captured, { req, principal, id, upstreamPath });
     }
     if (upstream.ok) endKeepAlive(200, captured);
     else endKeepAlive(upstream.status, { __ltn_body: captured.toString("utf8").slice(0, 4000) });
@@ -1593,7 +1702,13 @@ export function createGatewayServer() {
     return;
   }
 
+  if (req.method === "GET" && pathname.startsWith("/v1/media/i/")) {
+    await handleSignedMedia(req, res, parsedUrl, id);
+    return;
+  }
+
   const supported =
+    ((req.method === "GET" || req.method === "POST") && (pathname === "/v1/media/images" || pathname.startsWith("/v1/media/images/"))) ||
     (req.method === "GET" && pathname === "/v1/models") ||
     (req.method === "GET" && isCapabilityGetPath(pathname)) ||
     (req.method === "GET" && pathname === "/v1/codex/config") ||
@@ -1694,6 +1809,11 @@ export function createGatewayServer() {
       userId: principal.userId,
       teamId: principal.teamId
     });
+
+    if (pathname === "/v1/media/images" || pathname.startsWith("/v1/media/images/")) {
+      await handleMediaApi(req, res, principal, parsedUrl, id);
+      return;
+    }
 
     if (req.method === "GET" && pathname === "/v1/codex/config") {
       const clientConfig = codexConfigForPrincipal(principal);
@@ -1853,5 +1973,11 @@ if (isMainModule()) {
     });
     // tự lấy bản app Văn Phòng AI mới từ GitHub Release (khi đặt VANPHONG_GITHUB_REPO)
     startReleaseSync();
+    // dọn kho ảnh: MEDIA_RETENTION_DAYS (tính từ lần mở gần nhất) + MEDIA_MAX_TOTAL_MB; MEDIA_CLEANUP_INTERVAL_MINUTES=0 tắt
+    if (mediaStore.enabled && mediaStore.config.cleanupMinutes > 0) {
+      const run = () => mediaStore.cleanup().catch((error) => jsonLog("media_cleanup_failed", { reason: String(error.message || error).slice(0, 200) }));
+      setTimeout(run, 60_000).unref();
+      setInterval(run, mediaStore.config.cleanupMinutes * 60_000).unref();
+    }
   });
 }

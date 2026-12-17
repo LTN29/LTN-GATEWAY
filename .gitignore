@@ -50,3 +50,5 @@ data/mobile/
 # file tạm sinh trên máy dev, không đưa lên repo công khai
 .simi-facts.json
 scripts/__pycache__/
+# kho ảnh do công cụ tạo + khoá ký link (MEDIA_DIR mặc định) – không bao giờ đưa lên repo
+data/media/
