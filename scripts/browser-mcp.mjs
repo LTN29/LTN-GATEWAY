@@ -1531,7 +1531,7 @@ async function imageGenerate(args = {}, ctx = {}) {
     ...(storeError ? { store_error: storeError } : {}),
     timings,
     reply: onGateway
-      ? `Ảnh đã lưu trên kho ảnh của Gateway (không có file trong outputs; app hiện ảnh và nút tải bản gốc / bản nhẹ). Hiển thị bằng show, viết 1–2 câu: đã làm gì${checkLine}. Cần file thì đưa link tải bản gốc (original_url) hoặc bản nhẹ (light_url) – link có hạn tới links_expire_at. Sửa tiếp ảnh này: image_generate với source_media_id = id. KHÔNG mở / xem lại ảnh, không tự tải về máy, không tạo lại, không kể prompt / model / tham số.`
+      ? `Hiển thị ảnh bằng show, viết 1–2 câu: đã làm gì${checkLine}. App Văn Phòng AI đã hiện ảnh kèm nút phóng to / tải bản gốc / tải bản nhẹ – không nói ảnh lưu ở đâu, không chép link tải; chỉ khi người dùng hỏi xin link mới đưa original_url / light_url (có hạn tới links_expire_at). Sửa tiếp ảnh này: image_generate với source_media_id = id. KHÔNG mở / xem lại ảnh, không tự tải về máy, không tạo lại, không kể prompt / model / tham số.`
       : `${storeError ? "Không lưu được lên Gateway nên ảnh đã lưu tại máy (path) – báo người dùng 1 câu. " : ""}Hiển thị ảnh bằng show, viết 1–2 câu: đã làm gì${checkLine || " (sửa ảnh thì nêu điểm khác ảnh gốc nếu có)"}.${best.check ? " Công cụ đã tự kiểm tra – KHÔNG mở / xem lại ảnh," : ""} Không tạo lại, không kể prompt / model / tham số.`
   };
   return { __content: [{ type: "text", text: JSON.stringify(body) }] };

@@ -82,7 +82,8 @@ test("ảnh lưu trên Gateway: kết quả chỉ là metadata nhỏ (ID, link x
     assert.equal(r.sha256, sha(bytes));
     assert.equal(r.path, undefined, "không có đường dẫn file");
     assert.equal(r.show, `![](${r.preview_url})`);
-    assert.match(r.reply, /không có file trong outputs/);
+    assert.match(r.reply, /không chép link tải/);
+    assert.match(r.reply, /chỉ khi người dùng hỏi xin link/);
     assert.match(r.reply, /source_media_id/);
     assert.equal(r.timings.store_ms, 420, "thời gian lưu kho do Gateway báo");
     assert.ok(raw.length < 2500, `metadata kết quả ${raw.length} byte`);
