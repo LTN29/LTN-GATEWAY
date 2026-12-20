@@ -11,6 +11,7 @@ import { authenticatePrincipal } from "./auth.mjs";
 import {
   loadMemoryContext,
   memoryForConversation,
+  recallForTurn,
   conversationKey,
   injectMemory
 } from "./memory.mjs";
@@ -43,7 +44,7 @@ import { createStageTimer } from "./stage-timer.mjs";
 import { mediaTimings } from "./media-timings.mjs";
 import { MEDIA_VARIANTS, createMediaStore, mediaConfigFromEnv } from "./media-store.mjs";
 import { acquireHeavy, heavyBytes } from "./fair-queue.mjs";
-import { TOOL_GROUPS_HINT, currentUserText, enforceByteBudget, selectToolGroups, trimChanged, trimConfig, trimHistory } from "./payload-trim.mjs";
+import { TOOL_GROUPS_HINT, TOOL_GROUPS_HINT_LEGACY, currentTurnStart, currentUserText, enforceByteBudget, selectToolGroups, trimChanged, trimConfig, trimHistory } from "./payload-trim.mjs";
 import { createSseNamespaceRestorer, flattenNamespaceTools, restoreNamespaceCalls } from "./tool-namespaces.mjs";
 import { sanitizeToolSchemas } from "./tool-schema-policy.mjs";
 import { modelListSummary, requestToolSummary, responseToolCalls, trailingToolResults } from "./tool-telemetry.mjs";
@@ -95,6 +96,11 @@ const localToolPaths = new Map([
   [
     "/install/tools/document-tool.py",
     fileURLToPath(new URL("../scripts/document-tool.py", import.meta.url))
+  ],
+  [
+    // trợ thủ Excel / Word / PowerPoint cho script của AI (inspect, check, tính lại công thức) – skill simi-tai-lieu
+    "/install/tools/simi_office.py",
+    fileURLToPath(new URL("../scripts/simi_office.py", import.meta.url))
   ],
   [
     "/install/tools/browser-page.mjs",
@@ -961,8 +967,22 @@ async function proxyResponses(req, res, rawKey, principal, id) {
   }
 }
 
+// Mã truy vết 1 lượt chat (12/2026) – cùng 1 mã ở log app Văn Phòng AI (_turns.log) và log Gateway:
+// lượt chạy bằng Codex: Codex tự gửi x-codex-turn-metadata {thread_id, turn_id} → "<thread_id>.<turn_id>";
+// đường trả lời nhanh của app: app gửi x-ltn-trace-id. Chỉ là mã phiên / lượt (không phải bí mật).
+export function traceFromHeaders(headers = {}) {
+  const own = String(headers["x-ltn-trace-id"] || "").trim();
+  if (/^[\w.:-]{4,120}$/.test(own)) return own;
+  try {
+    const meta = JSON.parse(String(headers["x-codex-turn-metadata"] || "").slice(0, 4000) || "null");
+    if (meta && meta.thread_id && meta.turn_id) return `${meta.thread_id}.${meta.turn_id}`.replace(/[^\w.:-]/g, "").slice(0, 120);
+  } catch { /* header lạ */ }
+  return "";
+}
+
 async function proxyResponsesTimed(req, res, rawKey, principal, id, timer) {
   const receivedAt = Date.now();
+  const trace = traceFromHeaders(req.headers);
   const authMs = Number.isFinite(req._ltnAcceptedAt) ? Math.round(performance.now() - req._ltnAcceptedAt) : null;
   const team = principal.team;
   const signal = clientAbortSignal(req, res);
@@ -1001,7 +1021,7 @@ async function proxyResponsesTimed(req, res, rawKey, principal, id, timer) {
   if (trimCfg.toolGroups) {
     const grouped = timer.runSync("toolGroups", () => selectToolGroups(working, { conversation: conversationKey(payload, req.headers) }));
     working = grouped.payload;
-    if (grouped.stats.toolsAfter < grouped.stats.toolsBefore) toolGroupStats = grouped.stats;
+    if (grouped.stats.toolsAfter < grouped.stats.toolsBefore || grouped.stats.enabledInTurn.length) toolGroupStats = grouped.stats;
   }
   // trần byte cứng 500 KB cho bước công cụ: cắt leo thang khi payload còn vượt (ảnh cũ, kết quả đã đọc,
   // kết quả mới nhất), luôn giữ ảnh chụp mới nhất. Tắt bằng GATEWAY_PAYLOAD_BUDGET_BYTES=0.
@@ -1009,26 +1029,39 @@ async function proxyResponsesTimed(req, res, rawKey, principal, id, timer) {
     const budgetedBytes = timer.runSync("byteBudget", () => enforceByteBudget(working, undefined, { conversation: conversationKey(payload, req.headers) }));
     working = budgetedBytes.payload;
     if (budgetedBytes.stats.bytesAfter < budgetedBytes.stats.bytesBefore) {
-      jsonLog("responses_byte_budget", { requestId: id, ...budgetedBytes.stats });
+      jsonLog("responses_byte_budget", { requestId: id, ...(trace ? { trace } : {}), ...budgetedBytes.stats });
     }
   }
   const outsideControl = isOutsideControlPrincipal(principal);
   const memoryDisabled = outsideControl || principal.memoryMode === "none";
+  const focusText = currentUserText(payload.input);
   const { systemContent } = memoryDisabled
     ? { systemContent: "" }
-    : await timer.run("memory", () => memoryForConversation(team, principal, conversationKey(payload, req.headers), { focus: currentUserText(payload.input) }));
+    : await timer.run("memory", () => memoryForConversation(team, principal, conversationKey(payload, req.headers), { focus: focusText }));
   let withMemory = memoryDisabled ? working : timer.runSync("injectMemory", () => injectResponsesMemory(working, systemContent));
+  // đổi chủ đề giữa đoạn chat: mục bộ nhớ khớp rõ với tin nhắn hiện tại mà bản đã chọn chưa có → 1 tin developer ngay trước tin đó
+  if (!memoryDisabled && Array.isArray(withMemory.input)) {
+    const recall = await timer.run("memoryRecall", () => recallForTurn(team, principal, focusText, systemContent));
+    const at = recall ? currentTurnStart(withMemory.input) : -1;
+    if (at >= 0) {
+      const input = withMemory.input.slice();
+      input.splice(at, 0, { type: "message", role: "developer", content: [{ type: "input_text", text: recall }] });
+      withMemory = { ...withMemory, input };
+      jsonLog("memory_recall", { requestId: id, ...(trace ? { trace } : {}), chars: recall.length });
+    }
+  }
   // Codex (có nhóm công cụ MCP): 1 câu cố định báo nhóm chuyên sâu chỉ bật khi cần – cố định theo loại client nên không phá bộ nhớ đệm
   if (trimCfg.toolGroups && Array.isArray(payload.tools) && payload.tools.some((t) => t?.type === "namespace")) {
-    withMemory = { ...withMemory, instructions: withMemory.instructions ? `${withMemory.instructions}\n\n${TOOL_GROUPS_HINT}` : TOOL_GROUPS_HINT };
+    const hint = trimCfg.enableInTurn ? TOOL_GROUPS_HINT : TOOL_GROUPS_HINT_LEGACY;
+    withMemory = { ...withMemory, instructions: withMemory.instructions ? `${withMemory.instructions}\n\n${hint}` : hint };
   }
   const budgeted = timer.runSync("budget", () => budgetResponsesPayload(withMemory));
   if (budgetChanged(budgeted.stats)) {
-    jsonLog("responses_context_budgeted", { requestId: id, ...budgeted.stats });
+    jsonLog("responses_context_budgeted", { requestId: id, ...(trace ? { trace } : {}), ...budgeted.stats });
   }
   const schemaFixed = timer.runSync("schema", () => sanitizeToolSchemas(applyReasoningPolicy(budgeted.payload, principal, "responses", { toolStep: toolResults.length > 0 }), "responses"));
   if (schemaFixed.changed.length) {
-    jsonLog("tool_schema_normalized", { requestId: id, format: "responses", tools: schemaFixed.changed });
+    jsonLog("tool_schema_normalized", { requestId: id, ...(trace ? { trace } : {}), format: "responses", tools: schemaFixed.changed });
   }
   const { payload: upstreamPayload, toolMap } = timer.runSync("flatten", () => flattenNamespaceTools(schemaFixed.payload));
   route = await timer.run("route", () => selectCodexRoute({
@@ -1061,7 +1094,7 @@ async function proxyResponsesTimed(req, res, rawKey, principal, id, timer) {
     if (!allowed || reason) {
       upstreamPayload.model = route.selectedCombo;
       res.setHeader("x-ltn-model-routed", route.selectedCombo);
-      jsonLog("codex_model_auto_combo", { requestId: id, userId: principal.userId, requested: String(payload.model || "").slice(0, 120), combo: route.selectedCombo, reason: reason || "not_in_combo" });
+      jsonLog("codex_model_auto_combo", { requestId: id, ...(trace ? { trace } : {}), userId: principal.userId, requested: String(payload.model || "").slice(0, 120), combo: route.selectedCombo, reason: reason || "not_in_combo" });
     }
     timer.enter("gateway");
   } else {
@@ -1069,7 +1102,7 @@ async function proxyResponsesTimed(req, res, rawKey, principal, id, timer) {
   }
 
   jsonLog("codex_route_selected", {
-    requestId: id,
+    requestId: id, ...(trace ? { trace } : {}),
     team: team.code,
     principalType: principal.principalType,
     userId: principal.userId,
@@ -1083,6 +1116,7 @@ async function proxyResponsesTimed(req, res, rawKey, principal, id, timer) {
 
   jsonLog("responses_started", {
     requestId: id,
+    ...(trace ? { trace } : {}),
     team: team.code,
     model: upstreamPayload.model
   });
@@ -1106,10 +1140,12 @@ async function proxyResponsesTimed(req, res, rawKey, principal, id, timer) {
       upstream = await upstreamFetch("/v1/responses", {
         method: "POST",
         rawKey,
-        requestId: id,
+        requestId: id, ...(trace ? { trace } : {}),
         accept: req.headers.accept || "*/*",
         signal,
-        body: upstreamBody
+        body: upstreamBody,
+        retry: true,
+        onRetry: (r) => jsonLog("upstream_retry", { requestId: id, ...(trace ? { trace } : {}), path: "/v1/responses", model: upstreamPayload.model, ...r })
       });
     } finally {
       releaseHeavy();
@@ -1161,7 +1197,7 @@ async function proxyResponsesTimed(req, res, rawKey, principal, id, timer) {
           rawKey,
           originalMessages,
           assistantText,
-          requestId: id
+          requestId: id, ...(trace ? { trace } : {})
         });
       }
     }
@@ -1186,6 +1222,7 @@ async function proxyResponsesTimed(req, res, rawKey, principal, id, timer) {
 
     jsonLog("responses_completed", {
       requestId: id,
+      ...(trace ? { trace } : {}),
       team: team.code,
       principalType: principal.principalType,
       userId: principal.userId,
@@ -1207,6 +1244,7 @@ async function proxyResponsesTimed(req, res, rawKey, principal, id, timer) {
       toolsDefined: toolSummary.toolsDefined,
       toolsSent: Array.isArray(upstreamPayload.tools) ? upstreamPayload.tools.length : 0,
       ...(toolGroupStats?.hidden.length ? { hiddenToolGroups: toolGroupStats.hidden } : {}),
+      ...(toolGroupStats?.enabledInTurn?.length ? { toolGroupsEnabledInTurn: toolGroupStats.enabledInTurn } : {}),
       ...(trimStats ? { trimmed: trimStats } : {}),
       ...(toolSummary.hostedTools.length ? { hostedTools: toolSummary.hostedTools } : {})
     });
@@ -1316,7 +1354,9 @@ async function handleChatTimed(req, res, rawKey, principal, id, timer) {
     requestId: id,
     accept: req.headers.accept || "*/*",
     signal,
-    body: upstreamBody
+    body: upstreamBody,
+    retry: true,
+    onRetry: (r) => jsonLog("upstream_retry", { requestId: id, path: "/v1/chat/completions", ...r })
   });
   const upstreamFirstByteMs = Date.now() - startedAt;
   timer.enter("stream");

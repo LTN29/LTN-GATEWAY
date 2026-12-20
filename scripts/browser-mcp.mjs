@@ -412,7 +412,7 @@ tools.push(
   },
   {
     name: "document_edit",
-    description: "Apply precise edits to a document already read and save a NEW verified file. Original is preserved; existing outputs are never overwritten. Word replacements retain runs/styles; Excel edits target exact cells and retain formulas/styles/macros (no formula recalculation); PDF supports page selection/reordering or rotation, not rewriting text or OCR. Return the output file link to the user, not code.",
+    description: "Apply precise edits to a document already read and save a NEW verified file. Original is preserved; existing outputs are never overwritten. Word replacements retain runs/styles; Excel edits target exact cells and retain formulas/styles/macros (no formula recalculation); PDF supports page selection/reordering or rotation, not rewriting text or OCR. Return the output file link to the user, not code. For structural work this tool does not cover (rename/add sheets, formulas over ranges, dropdown filters, charts, conditional formatting, dashboards, Word layout, PowerPoint), do it with a Python SIMI script per skill simi-tai-lieu (openpyxl / python-docx / python-pptx, helper ~/.codex/tools/simi_office.py) instead of declining.",
     inputSchema: {
       type: "object", properties: {
         path: documentPathSchema,

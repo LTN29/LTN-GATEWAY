@@ -6,8 +6,12 @@
 //        đọc trang, tài liệu, ảnh – việc văn phòng hằng ngày), các nhóm nhỏ (≤ 4 công cụ);
 //      - nhóm chuyên sâu (điều khiển trình duyệt, điều khiển máy, GitHub, ứng dụng kết nối) khi: đoạn chat đã từng gọi nhóm đó,
 //        tin nhắn mới nhất của người dùng hoặc câu trả lời gần nhất của AI nhắc tới việc của nhóm, hoặc tool_choice chỉ đích danh.
-//    Chỉ dẫn hệ thống có 1 câu cố định "nhóm chuyên sâu chỉ bật khi cần – cần thì nói rõ" (TOOL_GROUPS_HINT), không chèn
-//    ghi chú vào tin nhắn (chèn vào tin nhắn thì sang lượt sau tin đó đổi → mất bộ nhớ đệm của cả lượt trước).
+//    Nhóm bị ẩn vẫn dùng được NGAY TRONG LƯỢT (12/2026): Gateway thêm 1 công cụ nhỏ simi_enable_tools liệt kê các nhóm đang
+//    ẩn; model gọi nó → Codex không biết công cụ này nên trả "unsupported call" rồi gửi tiếp bước sau của CÙNG lượt → Gateway
+//    thấy lời gọi trong lịch sử, bật nhóm đó (giữ tới hết hội thoại) và thay kết quả bằng "đã bật nhóm …" → model gọi công cụ
+//    thật luôn, người dùng không phải nhắn lại. Vài công cụ không phải trình duyệt nằm trong nhóm lớn (document_create,
+//    design_render của vp_browser) luôn được gửi (GATEWAY_CORE_TOOLS). Chỉ dẫn hệ thống có 1 câu cố định (TOOL_GROUPS_HINT),
+//    không chèn ghi chú vào tin nhắn (chèn vào tin nhắn thì sang lượt sau tin đó đổi → mất bộ nhớ đệm của cả lượt trước).
 //    Bộ nhớ đệm ngữ cảnh của nhà cung cấp tính từ danh sách công cụ trở đi, nên bộ công cụ phải ít đổi:
 //      - trong 1 lượt không đổi (chỉ dựa vào tin người dùng mới nhất + lịch sử);
 //      - nhóm đã bật trong 1 hội thoại (prompt_cache_key) thì giữ bật tới hết hội thoại (sticky) – không bật / tắt qua lại.
@@ -25,6 +29,8 @@ const num = (name, fallback) => { const n = Number(process.env[name]); return Nu
 
 export const trimConfig = () => ({
   toolGroups: on("GATEWAY_TOOL_GROUPS"),
+  // bật nhóm ẩn ngay trong lượt bằng công cụ simi_enable_tools (off → như cũ: chỉ bật theo từ khoá)
+  enableInTurn: on("GATEWAY_ENABLE_TOOLS_IN_TURN"),
   trimHistory: on("GATEWAY_TRIM_HISTORY"),
   oldToolChars: Math.max(1000, num("GATEWAY_OLD_TOOL_OUTPUT_CHARS", 4000)),
   currentToolChars: Math.max(4000, num("GATEWAY_CURRENT_TOOL_OUTPUT_CHARS", 40000)),
@@ -100,7 +106,42 @@ function groupOf(ns) {
   return { id: `ns:${ns.name}`, label: String(ns.name).replace(/^mcp__/i, ""), match: null, words: new RegExp(bare, "i") };
 }
 
-export const TOOL_GROUPS_HINT = "Một số nhóm công cụ chuyên sâu (điều khiển trình duyệt, điều khiển máy tính, GitHub, ứng dụng kết nối) chỉ được bật khi yêu cầu cần tới. Nếu việc cần nhóm đó mà chưa thấy công cụ, hãy nói rõ với người dùng sẽ dùng nhóm nào – lượt sau sẽ có; không kết luận là không làm được.";
+export const ENABLE_TOOL = "simi_enable_tools";
+export const TOOL_GROUPS_HINT = `Một số nhóm công cụ chuyên sâu (điều khiển trình duyệt, điều khiển máy tính, GitHub, ứng dụng kết nối…) đang ẩn để gọn. Việc cần nhóm nào mà chưa thấy công cụ thì gọi ${ENABLE_TOOL} với nhóm đó rồi dùng công cụ ngay trong lượt này – không bảo người dùng nhắn lại, không kết luận là không làm được.`;
+// phiên bản cũ của câu trên (tắt GATEWAY_ENABLE_TOOLS_IN_TURN)
+export const TOOL_GROUPS_HINT_LEGACY = "Một số nhóm công cụ chuyên sâu (điều khiển trình duyệt, điều khiển máy tính, GitHub, ứng dụng kết nối) chỉ được bật khi yêu cầu cần tới. Nếu việc cần nhóm đó mà chưa thấy công cụ, hãy nói rõ với người dùng sẽ dùng nhóm nào – lượt sau sẽ có; không kết luận là không làm được.";
+
+// công cụ không thuộc việc của nhóm nhưng nằm chung namespace: luôn gửi kể cả khi nhóm ẩn (namespace:công_cụ,công_cụ;…)
+function coreTools() {
+  const map = new Map();
+  for (const part of String(process.env.GATEWAY_CORE_TOOLS ?? "vp_browser:document_create,design_render").split(";")) {
+    const [ns, list] = part.split(":");
+    if (!ns || !list) continue;
+    map.set(`mcp__${ns.trim().replace(/^mcp__/i, "")}`.toLowerCase(), new Set(list.split(",").map((x) => x.trim()).filter(Boolean)));
+  }
+  return map;
+}
+const firstSentence = (text) => {
+  const t = String(text || "").replace(/\s+/g, " ").trim();
+  const cut = t.search(/[.!?](\s|$)/);
+  const first = cut > 20 ? t.slice(0, cut + 1) : t;
+  return first.length > 160 ? `${first.slice(0, 159).trimEnd()}…` : first;
+};
+const groupKey = (g) => (g.id.startsWith("ns:") ? g.label : g.id);
+
+// nhóm model xin bật bằng simi_enable_tools trong lịch sử (mọi lượt – Gateway khởi động lại vẫn nhớ)
+function requestedGroups(input) {
+  const want = new Set(); const calls = new Map();
+  for (const item of input) {
+    if (!item || !CALL_TYPES.has(item.type) || item.name !== ENABLE_TOOL || item.namespace) continue;
+    let args = {};
+    try { args = JSON.parse(item.arguments || item.input || "{}"); } catch { args = {}; }
+    const list = Array.isArray(args.groups) ? args.groups : args.group ? [args.group] : [];
+    for (const g of list) want.add(String(g).toLowerCase());
+    if (item.call_id) calls.set(item.call_id, list.map(String));
+  }
+  return { want, calls };
+}
 
 // nhóm đã bật theo hội thoại (prompt_cache_key) → giữ bật tới hết hội thoại
 const stickyGroups = new Map();
@@ -116,9 +157,9 @@ function stickyFor(key) {
   return hit.ids;
 }
 
-export function selectToolGroups(payload, { conversation = "" } = {}) {
+export function selectToolGroups(payload, { conversation = "", enableInTurn = trimConfig().enableInTurn } = {}) {
   const tools = Array.isArray(payload?.tools) ? payload.tools : null;
-  const stats = { toolsBefore: 0, toolsAfter: 0, hidden: [] };
+  const stats = { toolsBefore: 0, toolsAfter: 0, hidden: [], enabledInTurn: [] };
   const count = (list) => list.reduce((n, t) => n + (t?.type === "namespace" && Array.isArray(t.tools) ? t.tools.length : 1), 0);
   if (!tools || !tools.some((t) => t?.type === "namespace")) {
     stats.toolsBefore = stats.toolsAfter = tools ? count(tools) : 0;
@@ -139,25 +180,72 @@ export function selectToolGroups(payload, { conversation = "" } = {}) {
   // nhóm đã dùng trong đoạn chat (vd đang làm bằng Playwright) → chỉ giữ đúng công cụ đã dùng, không kèm công cụ thay thế cùng nhóm
   const usedGroups = new Set();
   for (const tool of tools) if (tool?.type === "namespace" && used.has(tool.name)) { const g = groupOf(tool); if (g) usedGroups.add(g.id); }
+  const asked = enableInTurn ? requestedGroups(input) : { want: new Set(), calls: new Map() };
   const sticky = stickyFor(conversation);
+  const core = coreTools();
   const kept = [];
-  const hidden = new Map();
+  const hidden = new Map(); // khoá nhóm → { label, tools: [tên công cụ] }
+  const enabled = new Map(); // nhóm vừa bật theo simi_enable_tools → tên công cụ
   for (const tool of tools) {
     if (tool?.type !== "namespace" || !Array.isArray(tool.tools)) { kept.push(tool); continue; }
     const g = groupOf(tool);
     const key = `${g?.id}|${tool.name}`;
-    if (!g || used.has(tool.name) || sticky?.has(key) || (!usedGroups.has(g.id) && g.words.test(said))) {
+    const askedFor = g && (asked.want.has(groupKey(g).toLowerCase()) || asked.want.has(String(tool.name).toLowerCase()));
+    if (!g || used.has(tool.name) || sticky?.has(key) || askedFor || (!usedGroups.has(g.id) && g.words.test(said))) {
       kept.push(tool);
       if (g && sticky) sticky.add(key);
+      if (askedFor) enabled.set(groupKey(g), [...(enabled.get(groupKey(g)) || []), ...tool.tools.map((t) => `${tool.name}__${t.name}`)]);
       continue;
     }
-    if (!usedGroups.has(g.id)) hidden.set(g.id, g.label);
+    if (usedGroups.has(g.id)) continue;
+    const keep = core.get(String(tool.name).toLowerCase());
+    const coreList = keep ? tool.tools.filter((t) => keep.has(t?.name)) : [];
+    // chỉ còn vài công cụ lõi: bỏ hướng dẫn dài về trình duyệt của cả nhóm, giữ câu đầu để biết công cụ thuộc app nào
+    if (coreList.length) kept.push({ ...tool, description: firstSentence(tool.description), tools: coreList });
+    const h = hidden.get(groupKey(g)) || { label: g.label, tools: [] };
+    h.tools.push(...tool.tools.filter((t) => !coreList.includes(t)).map((t) => t?.name).filter(Boolean));
+    hidden.set(groupKey(g), h);
   }
+  if (enableInTurn && hidden.size) kept.push(enableToolDef(hidden));
   stats.toolsBefore = count(tools);
   stats.toolsAfter = count(kept);
-  stats.hidden = [...hidden.values()];
-  if (kept.length === tools.length) return { payload, stats };
-  return { payload: { ...payload, tools: kept }, stats };
+  stats.hidden = [...hidden.values()].map((h) => h.label);
+  stats.enabledInTurn = [...enabled.keys()];
+  let next = kept.length === tools.length && kept.every((t, i) => t === tools[i]) ? payload : { ...payload, tools: kept };
+  // kết quả "unsupported call" Codex trả cho simi_enable_tools → nói rõ đã bật nhóm nào, gọi công cụ ngay
+  if (asked.calls.size) {
+    const rewritten = input.map((item) => {
+      if (!isToolOutput(item) || !asked.calls.has(item.call_id)) return item;
+      const want = asked.calls.get(item.call_id).map((x) => String(x).toLowerCase());
+      const on = [...enabled.entries()].filter(([k]) => want.includes(k.toLowerCase()));
+      const missing = want.filter((w) => !on.some(([k]) => k.toLowerCase() === w));
+      const text = [
+        on.length ? `Đã bật nhóm công cụ: ${on.map(([k, names]) => `${k} (${names.slice(0, 12).map((n) => n.replace(/^mcp__/, "")).join(", ")}${names.length > 12 ? "…" : ""})`).join("; ")}. Gọi ngay công cụ cần dùng trong lượt này.` : "",
+        missing.length ? `Không có nhóm: ${missing.join(", ")}.${hidden.size ? ` Nhóm đang ẩn: ${[...hidden.keys()].join(", ")}.` : ""} Nhóm đã có sẵn thì dùng luôn công cụ của nhóm đó.` : ""
+      ].filter(Boolean).join(" ");
+      return { ...item, output: text || "Đã bật." };
+    });
+    next = { ...next, input: rewritten };
+  }
+  return { payload: next, stats };
+}
+
+// công cụ nhỏ để model tự bật nhóm đang ẩn ngay trong lượt (Codex không biết công cụ này → trả "unsupported call",
+// Gateway thay kết quả ở bước sau). Mô tả liệt kê vài công cụ tiêu biểu của từng nhóm để model biết nhóm nào có gì.
+function enableToolDef(hidden) {
+  const lines = [...hidden.entries()].map(([k, h]) => `- ${k}: ${h.label}${h.tools.length ? ` – ${h.tools.slice(0, 8).join(", ")}${h.tools.length > 8 ? "…" : ""}` : ""}`);
+  return {
+    type: "function",
+    name: ENABLE_TOOL,
+    description: `Bật ngay trong lượt này nhóm công cụ đang ẩn để gọn ngữ cảnh. Gọi khi việc cần nhóm đó (vd mở / thao tác trang web, đọc trang cần đăng nhập, điều khiển ứng dụng trên máy), rồi gọi tiếp công cụ thật của nhóm – không bảo người dùng chờ lượt sau.\nNhóm đang ẩn:\n${lines.join("\n")}`,
+    strict: false,
+    parameters: {
+      type: "object",
+      properties: { groups: { type: "array", minItems: 1, items: { type: "string", enum: [...hidden.keys()] }, description: "Nhóm cần bật." } },
+      required: ["groups"],
+      additionalProperties: false
+    }
+  };
 }
 
 // ---------- 2) gọn lịch sử ----------
@@ -166,19 +254,26 @@ const OLD_TOOL_IMAGE = "[Ảnh chụp ở lượt trước – đã bỏ bớt �
 const CUR_TOOL_IMAGE = "[Ảnh chụp ở bước trước – đã bỏ bớt, ảnh mới nhất vẫn được gửi.]";
 const OLD_USER_IMAGE = "[Ảnh người dùng gửi ở lượt trước – đã bỏ bớt để gọn ngữ cảnh; nếu cần xem lại, hỏi người dùng gửi lại.]";
 
-// cắt đầu + đuôi, giữ dòng báo lỗi ở giữa (tối đa 15 dòng), có dấu cắt rõ ràng
+// dòng cần giữ khi lược phần giữa: đường dẫn file, link, mã đơn / mã phiếu – câu sau "mở lại file đó", "link kia" cần tới
+const KEEP_LINE = /([A-Za-z]:[\\/][^\s"'<>|]{2,}|(?:^|[\s"'(=:])\/(?:Users|home|mnt|tmp|var|opt)\/[^\s"'<>|]{2,}|https?:\/\/\S{4,}|(?:mã|id|order|đơn|phiếu|hóa đơn|invoice)(?:\s+[^\s:#]+)?\s*(?:#|số|:)\s*[A-Z0-9-]{4,})/i;
+
+// cắt đầu + đuôi, giữ dòng báo lỗi + dòng có đường dẫn / link / mã ở giữa, có dấu cắt rõ ràng
 export function clipText(text, limit) {
   if (typeof text !== "string" || text.length <= limit) return text;
-  const errors = [];
+  const errors = []; const keeps = [];
   const headLen = Math.floor(limit * 0.6);
   const tailLen = Math.floor(limit * 0.3);
   const middle = text.slice(headLen, text.length - tailLen);
-  let errChars = 0;
+  let errChars = 0; let keepChars = 0;
   for (const line of middle.split("\n")) {
-    if (errors.length >= 15 || errChars > limit * 0.1) break;
-    if (ERROR_LINE.test(line)) { const l = line.slice(0, 300); errors.push(l); errChars += l.length; }
+    if (errors.length < 15 && errChars <= limit * 0.1 && ERROR_LINE.test(line)) { const l = line.slice(0, 300); errors.push(l); errChars += l.length; continue; }
+    if (keeps.length < 15 && keepChars <= limit * 0.08 && KEEP_LINE.test(line)) { const l = line.slice(0, 300); keeps.push(l); keepChars += l.length; }
   }
-  return `${text.slice(0, headLen)}\n\n[… Gateway đã lược bỏ ${text.length - headLen - tailLen} ký tự ở giữa kết quả công cụ để gọn ngữ cảnh …${errors.length ? `\nCác dòng báo lỗi trong phần lược bỏ:\n${errors.join("\n")}` : ""}]\n\n${text.slice(-tailLen)}`;
+  const notes = [
+    errors.length ? `Các dòng báo lỗi trong phần lược bỏ:\n${errors.join("\n")}` : "",
+    keeps.length ? `Đường dẫn / link / mã trong phần lược bỏ:\n${keeps.join("\n")}` : ""
+  ].filter(Boolean).join("\n");
+  return `${text.slice(0, headLen)}\n\n[… Gateway đã lược bỏ ${text.length - headLen - tailLen} ký tự ở giữa kết quả công cụ để gọn ngữ cảnh – cần chi tiết phần này thì gọi lại công cụ để đọc lại …${notes ? `\n${notes}` : ""}]\n\n${text.slice(-tailLen)}`;
 }
 
 function clipOutput(output, limit, stats) {

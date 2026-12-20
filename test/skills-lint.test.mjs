@@ -29,6 +29,22 @@ for (const name of names) {
   });
 }
 
+// skill dùng hằng ngày trong Chat: có mục lỗi thường gặp + đường dự phòng; skill dễ chọn nhầm nói rõ khi nào KHÔNG dùng
+test("skill cơ bản có mục Lỗi (đường dự phòng); skill chồng lấn phân vai rõ trong description", () => {
+  const basic = ["simi-doc-trang-web", "simi-tim-kiem-web", "simi-trinh-duyet", "simi-tao-anh", "muse-tao-anh", "simi-tai-lieu", "simi-doc-van-ban", "simi-doc-pdf"];
+  for (const name of basic) {
+    const text = readFileSync(new URL(`${name}/SKILL.md`, root), "utf8").replace(/\r\n/g, "\n");
+    assert.match(text, /\n## Lỗi/, `${name}: thiếu mục Lỗi`);
+  }
+  const desc = (name) => readFileSync(new URL(`${name}/SKILL.md`, root), "utf8").match(/^description: (.+)$/m)[1];
+  assert.match(desc("simi-tim-kiem-web"), /Không dùng khi đã có link/);
+  assert.match(desc("simi-doc-trang-web"), /KHÔNG dùng cho Shopee/);
+  assert.match(desc("simi-doc-van-ban"), /KHÔNG dùng để đọc \/ tóm tắt nội dung file/);
+  assert.match(desc("simi-doc-pdf"), /simi-tai-lieu/);
+  assert.match(desc("muse-tao-anh"), /CHỈ dùng khi/);
+  assert.match(readFileSync(new URL("simi-trinh-duyet/SKILL.md", root), "utf8"), /simi_enable_tools/);
+});
+
 test("simi-tao-anh gọn: khối lệnh dự phòng nằm ở references, phần chính dùng công cụ image_generate mới", () => {
   const skill = readFileSync(new URL("simi-tao-anh/SKILL.md", root), "utf8");
   const ref = readFileSync(new URL("simi-tao-anh/references/khoi-lenh.md", root), "utf8");

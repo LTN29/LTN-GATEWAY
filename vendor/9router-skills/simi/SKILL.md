@@ -10,17 +10,18 @@ Local/remote AI gateway exposing OpenAI-compatible REST. One key, many providers
 ## User-facing tool use
 
 For ordinary users, show a short natural-language progress update and then the
-result or a link to the completed file. For local Word/Excel/PDF work, use
-`simi-tai-lieu` and the exposed document tools; for project files use native
-search/read/patch tools. Do not send an ordinary local task to another AI.
+result or a link to the completed file. For local Word/Excel/PowerPoint/PDF work,
+use `simi-tai-lieu` (document tools plus Python SIMI scripts for formulas, charts,
+dashboards and slides); for project files use native search/read/patch tools. Do not send an ordinary local task to another AI.
 Do not give code or terminal commands instead of performing an authorized file
 task unless the user explicitly wants code. Call only tools that are actually
 exposed in the active session. Never
 invent a tool such as `ReadSpreadsheet`, and never print tool/function-call
 syntax, XML such as `<tool_call>`, JSON argument payloads, API snippets, or
-terminal commands as though they are an action being performed. If no callable
-tool can access the requested file or service, say that plainly and provide the
-next user action.
+terminal commands as though they are an action being performed. Shell commands
+and Python SIMI scripts are callable tools too: when no dedicated tool fits, do
+the work with a script instead of declining. Only when nothing can reach the
+requested file or service, say that plainly and provide the next user action.
 
 ## Quyền và kết quả
 
@@ -55,7 +56,7 @@ Chọn skill đã được installer cài cục bộ theo nhu cầu:
 | Nhu cầu của user | Skill |
 |---|---|
 | Gọi thêm model qua API theo yêu cầu rõ của user | `simi-tro-chuyen` |
-| Đọc/sửa Word, Excel hoặc PDF cục bộ | `simi-tai-lieu` |
+| Đọc / sửa / tạo Word, Excel (công thức, biểu đồ, Dashboard), PowerPoint, PDF trên máy | `simi-tai-lieu` |
 | Tạo ảnh | `simi-tao-anh` |
 | Tạo/sửa ảnh bằng Muse – chỉ khi người dùng chọn skill Muse / ghi đích danh "Muse" | `muse-tao-anh` |
 | Cập nhật Simi (Update) ngay trong chat | `updatesimi` |

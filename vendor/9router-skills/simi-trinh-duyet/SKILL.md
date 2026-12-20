@@ -255,6 +255,9 @@ and distinguish any price/account-specific fields that were not available.
 
 ## Routing rules
 
+- Trong app Văn Phòng AI có MCP `vp_browser` (trình duyệt cạnh khung chat, người dùng nhìn thấy, đã đăng nhập sẵn): dùng nó trước
+  (`browser_read_pages`, `browser_open`, `browser_act`); Chrome SIMI riêng chỉ khi phiên không có `vp_browser`. Chưa thấy công cụ
+  trình duyệt nào thì gọi `simi_enable_tools` với nhóm `browser` rồi làm tiếp ngay – không bảo người dùng nhắn lại.
 - Private or signed-in page: use this skill.
 - If the user provides several private URLs, process up to eight per MCP call.
 - Browser-first sites listed above: always this skill, even if the page looks public.
@@ -268,6 +271,12 @@ and distinguish any price/account-specific fields that were not available.
 are read-only. Clicking, typing and submitting are done only with
 `browser_snapshot` + `browser_act` (section "Thao tác trên trang"); never claim
 an action happened unless `browser_act` reported it.
+
+## Lỗi thường gặp
+
+- Đòi đăng nhập / OTP / CAPTCHA: mở trang cho người dùng (`browser_open_window` hoặc khung `vp_browser`), nhờ họ tự làm, xong thì đọc lại và làm tiếp; không nhập mật khẩu thay.
+- Bấm nút xong không rõ kết quả: đọc lại trang (`browser_snapshot`) tìm thông báo thành công / lỗi trước khi báo người dùng.
+- Không kết nối được trình duyệt: xem mục "Connection failure diagnosis"; trang công khai thì dùng `web_fetch` thay.
 
 ## Xong khi
 

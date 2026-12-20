@@ -279,6 +279,49 @@ export function selectMemory(text, budget, focus) {
   return kept < entries.length ? `${out}${marker(kept, entries.length)}` : out;
 }
 
+// ---------- Nhớ lại theo lượt (12/2026) ----------
+// Bộ nhớ chọn lọc được chọn theo tin nhắn ĐẦU của hội thoại rồi giữ nguyên (bộ nhớ đệm). Đổi chủ đề giữa chừng ("khách hỏi
+// chính sách đổi trả") thì mục liên quan có thể không nằm trong bản đã chọn. recallForTurn: tìm trong toàn bộ trí nhớ các mục
+// khớp RÕ với tin nhắn hiện tại (≥ 2 từ chung) mà bản đã chọn chưa có, tối đa MEMORY_RECALL_CHARS (1.500 ký tự).
+// Gateway chèn kết quả thành 1 tin "developer" ngay trước tin nhắn hiện tại (instructions giữ nguyên → không mất bộ nhớ đệm
+// phần đầu). MEMORY_TURN_RECALL=off để tắt.
+function memoryEntries(text) {
+  const lines = String(text || "").split("\n");
+  const out = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    if (KEY_COMMENT.test(lines[i].trim()) && i + 1 < lines.length && !HEADING.test(lines[i + 1])) { out.push(lines[i + 1]); i += 1; }
+  }
+  return out;
+}
+
+export async function recallForTurn(team, principal, focus, selectedText = "") {
+  if (!focus || String(process.env.MEMORY_TURN_RECALL || "on").toLowerCase() === "off") return "";
+  const budget = Math.max(300, Number(process.env.MEMORY_RECALL_CHARS || 1500));
+  const want = terms(focus);
+  if (want.size < 2) return "";
+  const [company, teamText, user] = await Promise.all([
+    loadCompanyMemory(),
+    loadTeamMemory(team),
+    principal?.principalType === "user" ? loadUserMemory(principal) : ""
+  ]);
+  const have = String(selectedText || "");
+  const scored = [];
+  for (const entry of [...memoryEntries(company), ...memoryEntries(teamText), ...memoryEntries(user)]) {
+    if (!entry.trim() || have.includes(entry)) continue;
+    let hits = 0;
+    for (const w of terms(entry)) if (want.has(w)) hits += 1;
+    if (hits >= 2) scored.push({ entry, hits });
+  }
+  if (!scored.length) return "";
+  scored.sort((a, b) => b.hits - a.hits);
+  const picked = []; let used = 0;
+  for (const { entry } of scored) {
+    if (used + entry.length + 1 > budget) continue;
+    picked.push(entry); used += entry.length + 1;
+  }
+  return picked.length ? `<memory_recall>\nThông tin trong bộ nhớ nội bộ liên quan tới yêu cầu hiện tại (bổ sung cho ngữ cảnh nội bộ ở chỉ dẫn hệ thống):\n${picked.join("\n")}\n</memory_recall>` : "";
+}
+
 export async function loadMemoryContext(team, principal = null, { focus = "" } = {}) {
   const [rawCompanyMemory, rawTeamMemory, rawUserMemory] = await Promise.all([
     loadCompanyMemory(),

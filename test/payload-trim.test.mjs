@@ -16,11 +16,47 @@ const count = (p) => p.tools.reduce((n, t) => n + (t.type === "namespace" ? t.to
 test("câu chào: chỉ gửi công cụ gốc + SIMI (dưới 40), có ghi chú nhóm đang ẩn", () => {
   const { payload, stats } = selectToolGroups({ tools: TOOLS(), input: [env(), user("alo")] });
   assert.ok(count(payload) < 40, `còn ${count(payload)} công cụ`);
-  assert.deepEqual(names(payload), ["shell_command", "web_search", "mcp__simi_browser", "mcp__node_repl"]);
+  assert.deepEqual(names(payload), ["shell_command", "web_search", "mcp__simi_browser", "mcp__node_repl", "simi_enable_tools"]);
   assert.equal(stats.toolsBefore, 176);
   assert.deepEqual(stats.hidden, ["điều khiển trình duyệt", "điều khiển máy tính", "GitHub", "ứng dụng kết nối (Gmail, Drive, Lịch…)"]);
   assert.deepEqual(payload.input, [env(), user("alo")], "không chèn gì vào tin nhắn (giữ bộ nhớ đệm của các lượt trước)");
-  assert.match(TOOL_GROUPS_HINT, /nói rõ với người dùng/);
+  assert.match(TOOL_GROUPS_HINT, /simi_enable_tools/);
+  assert.doesNotMatch(TOOL_GROUPS_HINT, /lượt sau sẽ có/, "không bảo người dùng chờ lượt sau");
+});
+
+test("nhóm ẩn bật được NGAY TRONG LƯỢT: model gọi simi_enable_tools → bước sau có công cụ + kết quả nói rõ đã bật", () => {
+  const conv = "conv-enable-0001";
+  const first = selectToolGroups({ tools: TOOLS(), input: [user("xem đơn mới trong trang quản trị")] }, { conversation: conv });
+  const def = first.payload.tools.find((t) => t.name === "simi_enable_tools");
+  assert.ok(def, "có công cụ bật nhóm");
+  assert.deepEqual(def.parameters.properties.groups.items.enum, ["browser", "computer", "github", "apps"]);
+  assert.ok(!names(first.payload).includes("mcp__vp_browser"));
+  // Codex không biết simi_enable_tools → trả "unsupported call" rồi gửi tiếp bước sau của cùng lượt
+  const input = [user("xem đơn mới trong trang quản trị"),
+    { type: "function_call", name: "simi_enable_tools", arguments: JSON.stringify({ groups: ["browser"] }), call_id: "e1" },
+    { type: "function_call_output", call_id: "e1", output: "unsupported call: simi_enable_tools" }];
+  const second = selectToolGroups({ tools: TOOLS(), input }, { conversation: conv });
+  assert.ok(names(second.payload).includes("mcp__vp_browser") && names(second.payload).includes("mcp__playwright"));
+  assert.deepEqual(second.stats.enabledInTurn, ["browser"]);
+  const out = second.payload.input.find((x) => x.type === "function_call_output");
+  assert.match(out.output, /^Đã bật nhóm công cụ: browser/);
+  assert.match(out.output, /Gọi ngay công cụ cần dùng trong lượt này/);
+  assert.ok(!names(second.payload).includes("mcp__github"), "chỉ bật nhóm được xin");
+  // nhóm không có → nói rõ, không bịa
+  const bad = selectToolGroups({ tools: TOOLS(), input: [user("x"), { type: "function_call", name: "simi_enable_tools", arguments: "{\"groups\":[\"khong-co\"]}", call_id: "e2" }, { type: "function_call_output", call_id: "e2", output: "unsupported call: simi_enable_tools" }] });
+  assert.match(bad.payload.input[2].output, /Không có nhóm: khong-co/);
+  // tắt bằng biến môi trường → như cũ
+  const off = selectToolGroups({ tools: TOOLS(), input: [user("alo")] }, { enableInTurn: false });
+  assert.ok(!names(off.payload).includes("simi_enable_tools"));
+});
+
+test("công cụ không phải trình duyệt trong vp_browser (document_create, design_render) luôn có, kể cả khi nhóm trình duyệt ẩn", () => {
+  const vp = { type: "namespace", name: "mcp__vp_browser", description: "Trình duyệt SIMI", tools: ["browser_open", "browser_act", "document_create", "design_render"].map((n) => ({ type: "function", name: n, description: n, parameters: { type: "object" } })) };
+  const { payload } = selectToolGroups({ tools: [{ type: "function", name: "shell_command" }, vp], input: [user("soạn hợp đồng rồi lưu file Word")] });
+  const kept = payload.tools.find((t) => t.name === "mcp__vp_browser");
+  assert.deepEqual(kept.tools.map((t) => t.name), ["document_create", "design_render"]);
+  const def = payload.tools.find((t) => t.name === "simi_enable_tools");
+  assert.match(def.description, /browser_open, browser_act/, "mô tả liệt kê công cụ đang ẩn của nhóm");
 });
 
 test("nhóm đã bật trong 1 hội thoại giữ bật ở các lượt sau (không bật / tắt qua lại làm mất bộ nhớ đệm)", () => {

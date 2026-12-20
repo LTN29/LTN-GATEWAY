@@ -6,6 +6,18 @@ import { createHash } from "node:crypto";
 // function tools for upstream and restore {namespace, name} on the way back.
 
 const MAX_NAME = 64;
+// Mô tả của namespace (= hướng dẫn chung của MCP server, vd vp_browser ~1.000 ký tự) trước đây được chép vào MỌI công cụ
+// của nhóm → 12 công cụ vp_browser lặp 12 lần (~3 nghìn token mỗi request) và các mô tả dài giống nhau làm model khó phân
+// biệt công cụ. Nay (GATEWAY_NAMESPACE_DESC=once, mặc định): bản đầy đủ chỉ ở công cụ đầu tiên của nhóm, các công cụ khác
+// mang 1 nhãn ngắn (câu đầu của mô tả nhóm) để vẫn biết công cụ thuộc nhóm nào. each → như cũ.
+const SUMMARY_MAX = 140;
+function nsSummary(description) {
+  const text = String(description || "").replace(/\s+/g, " ").trim();
+  if (!text) return "";
+  const cut = text.search(/[.!?](\s|$)/);
+  const first = cut > 20 ? text.slice(0, cut + 1) : text;
+  return first.length > SUMMARY_MAX ? `${first.slice(0, SUMMARY_MAX - 1).trimEnd()}…` : first;
+}
 
 function flatName(namespace, name, used) {
   let candidate = `${namespace}__${name}`.replace(/[^a-zA-Z0-9_-]/g, "_");
@@ -26,17 +38,22 @@ export function flattenNamespaceTools(payload) {
   const toFlat = new Map();
   const fromFlat = new Map();
   const tools = [];
+  const once = String(process.env.GATEWAY_NAMESPACE_DESC || "once").toLowerCase() !== "each";
   for (const tool of payload.tools) {
     if (tool?.type !== "namespace" || !Array.isArray(tool.tools)) {
       tools.push(tool);
       continue;
     }
+    const summary = once ? nsSummary(tool.description) : "";
+    let first = true;
     for (const inner of tool.tools) {
       if (inner?.type !== "function" || !inner.name) continue;
       const name = flatName(tool.name, inner.name, used);
       toFlat.set(`${tool.name}\u0000${inner.name}`, name);
       fromFlat.set(name, { namespace: tool.name, name: inner.name });
-      const description = [tool.description, inner.description].filter(Boolean).join("\n\n");
+      const head = !once || first ? tool.description : summary ? `[${summary}]` : "";
+      first = false;
+      const description = [head, inner.description].filter(Boolean).join(!once || head === tool.description ? "\n\n" : " ");
       tools.push({ ...inner, name, ...(description ? { description } : {}) });
     }
   }

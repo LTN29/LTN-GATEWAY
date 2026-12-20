@@ -92,3 +92,18 @@ test("SSE stream restores namespaces even when events are split across chunks", 
   assert.equal(completed.response.output[0].namespace, "mcp__simi_browser");
   assert.equal(events[3], "data: [DONE]");
 });
+
+test("mô tả nhóm (hướng dẫn chung của MCP server) chỉ gửi 1 lần; công cụ khác mang nhãn ngắn câu đầu; each → như cũ", async () => {
+  const { flattenNamespaceTools: flat } = await import("../src/tool-namespaces.mjs");
+  const long = "Đây là Trình duyệt SIMI cạnh khung chat. " + "Hướng dẫn chi tiết rất dài. ".repeat(30);
+  const payload = { tools: [{ type: "namespace", name: "mcp__vp_browser", description: long, tools: ["a", "b", "c"].map((n) => ({ type: "function", name: n, description: `mô tả ${n}`, parameters: { type: "object" } })) }] };
+  const { payload: out } = flat(payload);
+  assert.equal(out.tools[0].description, `${long}\n\nmô tả a`);
+  assert.equal(out.tools[1].description, "[Đây là Trình duyệt SIMI cạnh khung chat.] mô tả b");
+  assert.equal(out.tools.filter((t) => t.description.includes("Hướng dẫn chi tiết")).length, 1);
+  process.env.GATEWAY_NAMESPACE_DESC = "each";
+  try {
+    const { payload: old } = flat(payload);
+    assert.ok(old.tools.every((t) => t.description.startsWith(long)));
+  } finally { delete process.env.GATEWAY_NAMESPACE_DESC; }
+});

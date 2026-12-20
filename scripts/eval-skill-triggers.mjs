@@ -39,6 +39,8 @@ export const SAMPLES = [
   ["simi-tai-lieu", "tính tổng cột Doanh thu trong bao-cao.xlsx"],
   ["simi-tai-lieu", "soạn công văn xin nghỉ phép thành file Word"],
   ["simi-tai-lieu", "sửa lỗi chính tả trong hop-dong.docx, giữ nguyên định dạng"],
+  ["simi-tai-lieu", "đổi tên sheet thành Dashboard tổng quan, làm dashboard có bộ lọc liên kết KPI, biểu đồ từ sheet GMV MAX"],
+  ["simi-tai-lieu", "làm 5 slide PowerPoint báo cáo quý từ file Excel này"],
   ["simi-cai-dat", "máy báo thiếu module openpyxl, cài giúp em"],
   ["simi-cai-dat", "cài ffmpeg cho máy Windows"],
   ["simi-cai-dat", "lỗi 'node' is not recognized, setup giúp em"],
