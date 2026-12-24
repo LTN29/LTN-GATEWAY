@@ -62,6 +62,26 @@ test("Gateway tự lấy bản app mới từ GitHub Release và đăng (latest.
     await assert.rejects(syncOnce(), /không khớp SHA-256/);
     assert.equal(JSON.parse(await readFile(join(out, "latest.json"), "utf8")).version, "1.2.3", "file hỏng thì giữ nguyên bản đang phát hành");
 
+    // build Mac của GitHub lỗi (hết máy Mac) → Release chỉ có Windows; chạy lại job Mac thì file Mac được thêm vào CHÍNH Release đó
+    const setup5 = randomBytes(60_000), macArm = randomBytes(40_000), macX64 = randomBytes(30_000);
+    Object.assign(gh.st, { tag: "v1.2.5", badDigest: false, notes: "- Bản 1.2.5", files: { "VanPhongAI-1.2.5-Setup.exe": setup5 } });
+    assert.equal((await syncOnce()).status, "published");
+    const before = JSON.parse(await readFile(join(out, "latest.json"), "utf8"));
+    assert.ok(!before.files["mac-arm64"], "chưa có file Mac");
+    gh.st.files = { "VanPhongAI-1.2.5-Setup.exe": randomBytes(60_000), "VanPhongAI-1.2.5-mac-arm64.zip": macArm, "VanPhongAI-1.2.5-mac-x64.zip": macX64 };
+    gh.st.notes = "";
+    const add = await syncOnce();
+    assert.equal(add.status, "added", JSON.stringify(add));
+    assert.deepEqual(add.files.sort(), ["mac-arm64", "mac-x64"], "chỉ tải loại file còn thiếu");
+    const after = JSON.parse(await readFile(join(out, "latest.json"), "utf8"));
+    assert.equal(after.version, "1.2.5");
+    assert.equal(after.files["mac-arm64"].sha256, createHash("sha256").update(macArm).digest("hex"));
+    assert.equal(after.files["mac-x64"].sha256, createHash("sha256").update(macX64).digest("hex"));
+    assert.deepEqual(after.files["win-setup"], before.files["win-setup"], "file Windows đang phát hành giữ nguyên (máy đang tải dở không bị đổi mã kiểm tra)");
+    assert.equal(after.notes, "- Bản 1.2.5", "giữ ghi chú của bản");
+    assert.equal(after.date, before.date, "giữ ngày phát hành (không báo bản mới lần nữa)");
+    assert.equal((await syncOnce()).status, "up-to-date", "đủ file rồi thì không tải lại");
+
     Object.assign(gh.st, { tag: "v1.2.2", badDigest: false, files: { "VanPhongAI-1.2.2-Setup.exe": randomBytes(1000) } });
     assert.equal((await syncOnce()).status, "up-to-date", "Release cũ hơn thì bỏ qua");
 

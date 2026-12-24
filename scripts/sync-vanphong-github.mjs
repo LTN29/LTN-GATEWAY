@@ -7,6 +7,6 @@ import { syncConfig, syncOnce } from "../src/app-release-sync.mjs";
 if (!syncConfig.repo) { console.error("Chưa đặt VANPHONG_GITHUB_REPO trong .env"); process.exit(1); }
 try {
   const r = await syncOnce({ log: console.log });
-  const msg = { published: `Đã đăng Văn Phòng AI ${r.version} từ GitHub (${(r.files || []).join(", ")})`, "up-to-date": `Gateway đã có bản mới nhất (${r.version})`, "no-release": "Repo chưa có Release nào" }[r.status] || r.status;
+  const msg = { published: `Đã đăng Văn Phòng AI ${r.version} từ GitHub (${(r.files || []).join(", ")})`, added: `Đã thêm file vào bản ${r.version} đang phát hành (${(r.files || []).join(", ")})`, "up-to-date": `Gateway đã có bản mới nhất (${r.version})`, "no-release": "Repo chưa có Release nào" }[r.status] || r.status;
   console.log(msg);
 } catch (e) { console.error("Lỗi: " + e.message); process.exit(1); }

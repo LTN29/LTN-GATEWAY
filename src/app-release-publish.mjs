@@ -63,14 +63,17 @@ export async function findBuilds(dir) {
   return { version, found };
 }
 
-export async function publishFolder(src, { notes = "", keep = 2, force = false, log = () => {} } = {}) {
+// merge: thêm file vào CHÍNH bản đang phát hành (vd build Mac của GitHub chạy lại sau khi bản Windows / Linux đã đăng) –
+// giữ nguyên file, ghi chú và ngày của bản đó, chỉ thêm / thay các loại file có trong thư mục.
+export async function publishFolder(src, { notes = "", keep = 2, force = false, merge = false, log = () => {} } = {}) {
   const { version, found } = await findBuilds(resolve(src));
   const out = releaseOut();
   await mkdir(out, { recursive: true });
   const prev = await currentRelease();
   if (prev && compareVersions(version, prev.version) < 0 && !force) throw new Error(`đang có bản ${prev.version} mới hơn ${version} (thêm --force nếu muốn quay về bản cũ)`);
+  const base = merge && prev && prev.version === version ? prev : null;
 
-  const files = {};
+  const files = base ? { ...(base.files || {}) } : {};
   for (const [kind, file] of Object.entries(found)) {
     const name = basename(file);
     const target = join(out, name);
@@ -83,7 +86,9 @@ export async function publishFolder(src, { notes = "", keep = 2, force = false, 
     log(`  ${kind.padEnd(15)} ${name} … ${Math.round(info.size / 1048576)} MB ✓`);
   }
 
-  const manifest = { app: "vanphong-ai", version, date: new Date().toISOString(), notes: String(notes || "").trim(), files };
+  const manifest = base
+    ? { ...base, files, notes: String(notes || base.notes || "").trim() }
+    : { app: "vanphong-ai", version, date: new Date().toISOString(), notes: String(notes || "").trim(), files };
   const tmpManifest = join(out, `latest.json.${process.pid}.tmp`);
   await writeFile(tmpManifest, JSON.stringify(manifest, null, 2));
   await rename(tmpManifest, join(out, "latest.json"));

@@ -31,7 +31,7 @@ async function getJson(url) {
 }
 
 let running = null;
-// 1 lượt: trả về { status: "published" | "up-to-date" | "no-release" | "disabled", version }
+// 1 lượt: trả về { status: "published" | "added" | "up-to-date" | "no-release" | "disabled", version }
 export function syncOnce(opts = {}) {
   if (!running) running = doSync(opts).finally(() => { running = null; });
   return running;
@@ -53,9 +53,15 @@ async function doSync({ log = () => {} } = {}) {
   }
   const version = String(rel.tag_name).replace(/^v/i, "");
   const cur = await currentRelease();
-  if (cur && compareVersions(version, cur.version) <= 0) return { status: "up-to-date", version: cur.version };
-
-  const assets = (rel.assets || []).filter((a) => { const k = kindOf(a.name); return k && k.version === version; });
+  if (cur && compareVersions(version, cur.version) < 0) return { status: "up-to-date", version: cur.version };
+  // cùng bản đang phát hành: GitHub Actions có thể đăng Release khi build Mac lỗi (máy Mac của GitHub hết chỗ) rồi
+  // chạy lại job đó và thêm file Mac vào CHÍNH Release này → chỉ tải loại file còn thiếu, gộp vào bản đang phát hành.
+  const same = !!cur && compareVersions(version, cur.version) === 0;
+  let assets = (rel.assets || []).filter((a) => { const k = kindOf(a.name); return k && k.version === version; });
+  if (same) {
+    assets = assets.filter((a) => !(cur.files || {})[kindOf(a.name).kind]);
+    if (!assets.length) return { status: "up-to-date", version: cur.version };
+  }
   if (!assets.length) throw new Error(`Release ${rel.tag_name} chưa có file cài VanPhongAI-${version}-… (GitHub Actions có thể còn đang build)`);
   const dir = join(releaseOut(), ".incoming", `${version}-${process.pid}`); // riêng từng tiến trình: script chạy tay + dịch vụ cùng lúc không xoá file của nhau
   await rm(dir, { recursive: true, force: true });
@@ -73,7 +79,12 @@ async function doSync({ log = () => {} } = {}) {
     }
     const notes = String(rel.body || "").trim();
     await writeFile(join(dir, ".notes"), notes);
-    const res = await publishFolder(dir, { notes, log });
+    const res = await publishFolder(dir, { notes: same ? "" : notes, merge: same, log });
+    if (same) {
+      const added = assets.map((a) => kindOf(a.name).kind);
+      jsonLog("vanphong_release_files_added", { version: res.version, added, tag: rel.tag_name });
+      return { status: "added", version: res.version, files: added };
+    }
     jsonLog("vanphong_release_synced", { version: res.version, files: Object.keys(res.files).length, tag: rel.tag_name });
     return { status: "published", version: res.version, files: Object.keys(res.files) };
   } finally {
