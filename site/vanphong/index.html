@@ -450,7 +450,7 @@ p { text-wrap: pretty }
     <div><h3 id="afterTitle">Đang tải</h3><p class="what">File tải xong nằm ở thư mục Tải về (Downloads). Làm tiếp:</p></div>
     <ol class="after-steps" id="afterSteps"></ol>
     <div class="quick" id="afterQuick"></div>
-    <div class="actions"><button class="btn" type="button" data-close><span>Đã hiểu</span></button><a class="link" href="/install/vanphong/site/huong-dan-cai-dat.pdf" target="_blank" rel="noopener">Hướng dẫn cài đặt (PDF)</a></div>
+    <div class="actions"><button class="btn" type="button" data-close><span>Đã hiểu</span></button><a class="link" href="/install/vanphong/site/huong-dan-cai-dat.pdf?v=20261224" target="_blank" rel="noopener">Hướng dẫn cài đặt (PDF)</a></div>
     <p class="by-mini">Văn Phòng AI · Tạo bởi LTN</p>
   </div>
 </div>
@@ -515,7 +515,7 @@ document.addEventListener('click', (e) => { const a = e.target.closest('[data-ap
 // ---------- bảng tải ----------
 // cài bằng 1 lệnh: tải bằng PowerShell / Terminal nên không bị trình duyệt, SmartScreen, Gatekeeper chặn
 const BASE = location.pathname.startsWith('/install/vanphong') ? location.origin + '/install/vanphong' : 'https://ai.simi.vn/install/vanphong';
-const GUIDE = '/install/vanphong/site/huong-dan-cai-dat.pdf';
+const GUIDE = '/install/vanphong/site/huong-dan-cai-dat.pdf?v=20261224';
 const OS = {
   windows: { label: 'Windows', req: 'Windows 10 / 11, 64-bit', main: { kind: 'win-setup' },
     quick: { open: 'Bấm Start, gõ PowerShell rồi Enter. Dán lệnh dưới đây, Enter – app tự tải, tự cài và tự mở.', cmd: `irm ${BASE}/install.ps1 | iex` },
