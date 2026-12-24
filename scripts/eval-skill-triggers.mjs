@@ -24,6 +24,7 @@ export const SAMPLES = [
   ["simi-doc-van-ban", "đọc đoạn giới thiệu này thành file mp3 giọng nữ"],
   ["simi-doc-van-ban", "làm voice-over cho kịch bản quảng cáo 3 câu"],
   ["simi-doc-van-ban", "chuyển văn bản này thành giọng nói"],
+  ["simi-doc-van-ban", "chuyển file Tong_hop_Ky_nang_ban_hang.docx thành MP3 giọng nữ, đọc nguyên văn toàn bộ"],
   ["simi-tim-kiem-web", "giá vàng SJC hôm nay bao nhiêu"],
   ["simi-tim-kiem-web", "tìm tin mới nhất về thuế thu nhập cá nhân"],
   ["simi-tim-kiem-web", "tìm trang tải chính thức Python 3.13"],

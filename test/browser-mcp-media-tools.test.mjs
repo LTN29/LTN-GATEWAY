@@ -55,6 +55,41 @@ test("image_generate: chọn model ảnh tốt nhất trước, gpt-image xin ch
   } finally { t.stop(); }
 });
 
+test("image_generate: model dự phòng bị nhà cung cấp từ chối (403) không huỷ ảnh GPT đang vẽ", async () => {
+  const t = await start(({ url, body }, send) => {
+    if (url === "/v1/models/image") return send(200, { data: [{ id: "cx/gpt-image-2" }, { id: "gg/gemini-3-pro-image" }] });
+    if (url === "/v1/responses") return send(500, { error: { message: "native busy" } });
+    if (url === "/v1/images/generations") {
+      if (body.model === "gg/gemini-3-pro-image") return send(403, { error: { message: "Verify your Google account to continue" } });
+      return setTimeout(() => send(200, { data: [{ b64_json: PNG.toString("base64") }] }), 900);
+    }
+    send(404, {});
+  }, "cx/gpt-6.1-sol", { LTN_IMAGE_HEDGE_MS: "150" });
+  try {
+    const r = JSON.parse(t.text(await t.call("image_generate", { prompt: "Poster Tết máy hút bụi", output_path: join(t.home, "out", "tet.png") })));
+    assert.equal(r.ok, true, JSON.stringify(r));
+    const models = t.seen.filter((s) => s.url === "/v1/images/generations").map((s) => s.body.model);
+    assert.ok(models.includes("gg/gemini-3-pro-image"), "model dự phòng đã được chạy song song (GPT chậm hơn hedge)");
+    assert.equal(r.images?.[0]?.model || r.model || r.images?.[0]?.model, "cx/gpt-image-2", "vẫn lấy ảnh GPT dù Google trả 403");
+  } finally { t.stop(); }
+});
+
+test("image_generate: mọi nhà cung cấp đều 403 thì báo đúng lỗi từ chối, không phải 'các model đều lỗi'", async () => {
+  const t = await start(({ url }, send) => {
+    if (url === "/v1/models/image") return send(200, { data: [{ id: "cx/gpt-image-2" }, { id: "gg/gemini-3-pro-image" }] });
+    if (url === "/v1/responses") return send(403, { error: { message: "denied" } });
+    if (url === "/v1/images/generations") return send(403, { error: { message: "Verify your account to continue" } });
+    send(404, {});
+  }, "cx/gpt-6.1-sol", { LTN_IMAGE_HEDGE_MS: "150" });
+  try {
+    const r = JSON.parse(t.text(await t.call("image_generate", { prompt: "Logo", output_path: join(t.home, "out", "logo.png") })));
+    assert.equal(r.ok, false);
+    assert.equal(r.status, 403);
+    assert.match(r.error, /Verify your account|denied/);
+    assert.match(r.advice, /quản trị/);
+  } finally { t.stop(); }
+});
+
 test("audio_transcribe: gửi file multipart, ưu tiên model tốt, lưu bản chép lời; định dạng lạ không có ffmpeg thì báo rõ", async () => {
   const t = await start(({ url, type, raw }, send) => {
     if (url === "/v1/models/stt") return send(200, { data: [{ id: "groq/whisper-large-v3-turbo" }, { id: "cx/gpt-4o-transcribe" }] });

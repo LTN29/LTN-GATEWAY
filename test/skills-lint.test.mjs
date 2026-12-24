@@ -39,7 +39,8 @@ test("skill cơ bản có mục Lỗi (đường dự phòng); skill chồng l�
   const desc = (name) => readFileSync(new URL(`${name}/SKILL.md`, root), "utf8").match(/^description: (.+)$/m)[1];
   assert.match(desc("simi-tim-kiem-web"), /Không dùng khi đã có link/);
   assert.match(desc("simi-doc-trang-web"), /KHÔNG dùng cho Shopee/);
-  assert.match(desc("simi-doc-van-ban"), /KHÔNG dùng để đọc \/ tóm tắt nội dung file/);
+  assert.match(desc("simi-doc-van-ban"), /KHÔNG dùng để tóm tắt \/ trả lời câu hỏi về nội dung file/);
+  assert.match(desc("simi-doc-van-ban"), /text_to_speech/);
   assert.match(desc("simi-doc-pdf"), /simi-tai-lieu/);
   assert.match(desc("muse-tao-anh"), /CHỈ dùng khi/);
   assert.match(readFileSync(new URL("simi-trinh-duyet/SKILL.md", root), "utf8"), /simi_enable_tools/);

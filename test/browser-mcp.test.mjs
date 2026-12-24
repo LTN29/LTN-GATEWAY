@@ -49,6 +49,7 @@ test("browser MCP exposes prompt-first multi-page tools over stdio", async () =>
     "web_fetch",
     "image_generate",
     "audio_transcribe",
+    "text_to_speech",
     "image_retouch"
   ]);
   assert.equal(listed[0].inputSchema.properties.urls.maxItems, 8);

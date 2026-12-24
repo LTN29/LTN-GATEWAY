@@ -34,7 +34,7 @@ const fn = (name, k, desc = 500) => ({ type: "function", name, description: text
 const ns = (name, names, desc = 500) => ({ type: "namespace", name, description: `Tools in the ${name} namespace.`, tools: names.map((n, i) => fn(n, i + name.length, desc)) });
 const range = (prefix, n) => Array.from({ length: n }, (_, i) => `${prefix}_${i + 1}`);
 
-const SIMI = ["web_search", "web_fetch", "image_generate", "audio_transcribe", "image_retouch", "browser_read_pages", "browser_open_window", "browser_status", "browser_read_workbook", "browser_read_local_workbook", "browser_read_candidate_cvs", "browser_snapshot", "browser_act", "browser_screenshot", "muse_image", "document_inspect", "document_read", "document_edit", "document_create"];
+const SIMI = ["web_search", "web_fetch", "image_generate", "audio_transcribe", "text_to_speech", "image_retouch", "browser_read_pages", "browser_open_window", "browser_status", "browser_read_workbook", "browser_read_local_workbook", "browser_read_candidate_cvs", "browser_snapshot", "browser_act", "browser_screenshot", "muse_image", "document_inspect", "document_read", "document_edit", "document_create"];
 const PLAYWRIGHT = ["browser_close", "browser_resize", "browser_console_messages", "browser_handle_dialog", "browser_evaluate", "browser_file_upload", "browser_fill_form", "browser_install", "browser_press_key", "browser_type", "browser_navigate", "browser_navigate_back", "browser_network_requests", "browser_take_screenshot", "browser_snapshot", "browser_click", "browser_drag", "browser_hover", "browser_select_option", "browser_tabs", "browser_wait_for"];
 function tools({ apps = true } = {}) {
   const core = [

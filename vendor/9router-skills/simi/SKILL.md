@@ -77,7 +77,7 @@ Chọn skill đã được installer cài cục bộ theo nhu cầu:
 
 ## Tự kiểm tra
 
-- Dùng công cụ MCP `simi_browser` (web_search, web_fetch, image_generate, audio_transcribe…) trước khối lệnh `ltn-9router`.
+- Dùng công cụ MCP `simi_browser` (web_search, web_fetch, image_generate, audio_transcribe, text_to_speech…) trước khối lệnh `ltn-9router`.
 - Kết quả cho user là ngôn ngữ tự nhiên + file / link, không có JSON, lệnh hay key.
 
 ## Ví dụ

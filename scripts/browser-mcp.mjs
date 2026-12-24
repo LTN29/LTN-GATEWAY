@@ -94,6 +94,21 @@ const GATEWAY_TOOLS = [
     }
   },
   {
+    name: "text_to_speech",
+    description: "Đọc văn bản thành file âm thanh MP3 (giọng nói) qua SIMI Gateway – dùng khi người dùng muốn NGHE thay vì đọc: chuyển cả tài liệu (.docx, .pdf, .txt, .md) hoặc một đoạn chữ thành MP3, đọc thành tiếng, voice-over, thuyết minh. Đọc NGUYÊN VĂN (không tóm tắt), tự chọn giọng tiếng Việt, tự cắt đoạn và ghép thành 1 file. Tài liệu thì truyền source_path – KHÔNG chép lại nội dung vào text. Không tự viết script / cài thư viện giọng nói.",
+    annotations: { readOnlyHint: false, openWorldHint: true, title: "Đọc thành giọng nói" },
+    inputSchema: {
+      type: "object",
+      properties: {
+        source_path: { type: "string", description: "Đường dẫn tuyệt đối file cần đọc (.docx, .pdf, .txt, .md). Dùng thay cho text khi đọc cả tài liệu." },
+        text: { type: "string", description: "Đoạn chữ cần đọc (khi không có file). Giữ nguyên câu chữ người dùng muốn nghe." },
+        voice: { type: "string", description: "\"nữ\" (mặc định) hoặc \"nam\"; hoặc đúng ID giọng người dùng chỉ định." },
+        output_path: { type: "string", description: "Nơi lưu file .mp3 – đường dẫn tuyệt đối trong thư mục làm việc của đoạn chat, ví dụ <thư mục làm việc>/outputs/ky-nang-ban-hang.mp3. Bỏ trống (chỉ khi đọc file) thì lưu cạnh file gốc." }
+      },
+      additionalProperties: false
+    }
+  },
+  {
     name: "image_retouch",
     description: "Sửa ảnh CHÍNH XÁC ngay trên máy trong vài giây, giữ nguyên mọi chi tiết khác của ảnh gốc. DÙNG NGAY công cụ này (không tự viết script Python / Node, không gọi image_generate) cho: xoá nền / tách nền theo màu thành PNG trong suốt (logo, chữ ký, con dấu, sản phẩm trên nền trơn – op transparent), đổi màu chữ / logo / mảng màu (op recolor), làm nét, phóng to, chỉnh sáng / tương phản / màu, khử nhiễu, cắt, xoay, lật, đổi cỡ, xoá chữ / vết bẩn trên nền phẳng, viết lại chữ đúng vị trí, làm mờ / che vùng, chèn logo. KHÔNG dùng cho việc phải VẼ nội dung mới (đổi bối cảnh / nền thành cảnh khác, thêm bớt vật thể, tách nền ảnh chụp người / vật trên nền phức tạp, đổi phong cách) – các việc đó gọi thẳng image_generate mode edit. Gộp mọi bước vào 1 lần gọi; xem ảnh kết quả, chỉ gọi lại khi sai thấy rõ (tối đa 2 lần).",
     annotations: { readOnlyHint: false, openWorldHint: false, title: "Chỉnh ảnh" },
@@ -734,7 +749,7 @@ async function clientId() {
   try { return readFileSync(join(codexHome, "ltn-client-id"), "utf8").trim(); } catch { return ""; }
 }
 
-async function gatewayCall(path, { method = "GET", body, form, timeoutMs = 60_000, signal, keepalive = false, raw = false, headers: extraHeaders = {} } = {}) {
+async function gatewayCall(path, { method = "GET", body, form, timeoutMs = 60_000, signal, keepalive = false, raw = false, binary = false, headers: extraHeaders = {} } = {}) {
   const headers = { authorization: `Bearer ${await gatewayKey()}`, accept: raw ? "text/event-stream" : "application/json", "user-agent": "simi-browser-mcp/1.0", ...extraHeaders };
   const cid = await clientId();
   if (cid) headers["x-ltn-client-id"] = cid;
@@ -753,7 +768,14 @@ async function gatewayCall(path, { method = "GET", body, form, timeoutMs = 60_00
     throw failure;
   }
   let text;
-  try { text = await response.text(); } catch (error) {
+  try {
+    // binary: kết quả là file (vd âm thanh mp3) → trả Buffer; lỗi vẫn là JSON nên đọc như chữ bên dưới
+    if (binary) {
+      const bytes = Buffer.from(await response.arrayBuffer());
+      if (response.ok && !/json|^text\//i.test(response.headers.get("content-type") || "")) return bytes;
+      text = bytes.toString("utf8");
+    } else text = await response.text();
+  } catch (error) {
     if (signal?.aborted) { const stopped = new Error("đã dừng (model khác xong trước)"); stopped.status = -1; throw stopped; }
     const failure = new Error(`Mất kết nối Gateway khi đang chờ kết quả: ${error?.cause?.code || error?.message}`);
     failure.status = 0;
@@ -1319,7 +1341,7 @@ async function imageGenerate(args = {}, ctx = {}) {
     if (model.startsWith(NATIVE)) {
       try { return { model: `${chat} (model chat tự tạo ảnh)`, bytes: await nativeGptImage(chat, { prompt: text, source, refs, size, signal: ac.signal }) }; } catch (error) {
         if (error.status === -1) throw error;
-        errors.push({ model, error: String(error.message).slice(0, 200) });
+        errors.push({ model, status: error.status, error: String(error.message).slice(0, 200) });
         throw error;
       }
     }
@@ -1357,8 +1379,21 @@ async function imageGenerate(args = {}, ctx = {}) {
       return { model, bytes, storeError: payload?.simi_media_error ? `Gateway lưu ảnh lỗi: ${String(payload.simi_media_error).slice(0, 120)}` : "" };
     } catch (error) {
       if (error.status === -1) throw error;
-      errors.push({ model, error: error.message.slice(0, 200) });
-      if ([401, 403, 429].includes(error.status)) { error.fatal = true; throw error; }
+      errors.push({ model, status: error.status, error: error.message.slice(0, 200) });
+      // key Gateway sai → model nào cũng lỗi: dừng ngay
+      if (error.status === 401) { error.fatal = true; throw error; }
+      // 403 / 429 chỉ là của MỘT nhà cung cấp (vd tài khoản Google trên 9Router bị bắt xác minh, hết lượt): bỏ qua nhà cung cấp đó,
+      // model khác đang vẽ vẫn được chờ tiếp. Trước đây lỗi này huỷ cả lượt – GPT vẽ quá 60 giây, model dự phòng của Google trả 403
+      // trong 1 giây là mất luôn ảnh GPT sắp xong. Mọi model đều 403 / 429 thì cuối cùng vẫn báo đúng lỗi đó (xem denied bên dưới).
+      if ([403, 429].includes(error.status)) {
+        error.denied = true;
+        skipPrefix.add(prefixOf(model));
+        const prefix = model.split("/")[0] + "/";
+        bad[model] = Math.floor(Date.now() / 1000);
+        for (const id of ids) if (id.startsWith(prefix)) bad[id] = bad[model];
+        await writeFile(BAD_IMAGE_FILE, JSON.stringify(bad)).catch(() => {});
+        throw error;
+      }
       // 9Router trả 502 cho lỗi này; không đánh dấu model hỏng (tạo ảnh mới vẫn chạy), chỉ nhớ là nhà cung cấp này chưa sửa ảnh được
       if (source && /complexity/i.test(error.message)) {
         skipPrefix.add(prefixOf(model));
@@ -1467,6 +1502,12 @@ async function imageGenerate(args = {}, ctx = {}) {
     timings.total_ms = Date.now() - startedAt;
     await writeImageLog({ at: new Date().toISOString(), ok: false, tier, task: task || null, mode, variants: variantCount, tried: tried.length, upload_kb: Math.round(uploadBytes / 1024), timings, error: String((fatal || errors[0] || {}).message || errors[0]?.error || "all failed").slice(0, 120) });
     if (fatal) return { ok: false, status: fatal.status, error: fatal.message };
+    // tất cả model đều bị từ chối (403 / 429) → báo đúng lỗi quyền / hết lượt như trước, kèm nhà cung cấp nào từ chối
+    const denied = errors.filter((entry) => [403, 429].includes(entry.status));
+    if (denied.length && denied.length === errors.length) {
+      return { ok: false, status: denied[0].status, error: denied[0].error, errors,
+        advice: "Báo người dùng 1 câu: dịch vụ tạo ảnh đang từ chối (chép ngắn lý do trong error, vd tài khoản nhà cung cấp cần xác minh / hết lượt) và nhờ quản trị kiểm tra tài khoản đó trên 9Router; không tự thử lại, không đổi model để né, không tự chuyển sang Muse." };
+    }
     return {
       ok: false, error: "Các model ảnh đều lỗi", tried, errors,
       next: "",
@@ -1579,7 +1620,7 @@ async function imageCaps(id) {
 }
 
 // chạy lần lượt các model nhưng không chờ model chậm: quá hedgeMs chưa xong (hoặc vừa lỗi) thì chạy model kế tiếp,
-// model nào trả ảnh trước thì lấy; lỗi tài khoản (fatal) thì dừng ngay
+// model nào trả ảnh trước thì lấy; lỗi fatal (vd key Gateway sai) thì dừng ngay, lỗi của 1 nhà cung cấp thì chờ model còn lại
 function hedged(candidates, run, hedgeMs, groupOf = null) {
   // groupOf (vd tiền tố nhà cung cấp "cx/"): khi còn model đang chạy thì chỉ chạy thêm model KHÁC tài khoản với nó –
   // đo 17/12: model cùng tài khoản ChatGPT chạy song song không xong sớm hơn, chỉ tốn thêm lượt ảnh. Không còn gì chạy thì thử lần lượt.
@@ -1792,6 +1833,356 @@ async function audioTranscribe(args = {}) {
   }
 }
 
+// ---------- đọc văn bản thành giọng nói (text-to-speech) ----------
+// Gateway chuyển tiếp /audio/speech, /models/tts, /audio/voices sang 9Router. Văn bản dài: cắt theo câu (mỗi đoạn ≤ TTS_CHUNK ký tự),
+// đọc vài đoạn song song, ghép thành 1 file mp3 đúng thứ tự. Giọng: ưu tiên giọng tiếng Việt (vi-VN / vi) có trên Gateway.
+const TTS_CHUNK = Math.max(200, Number(process.env.LTN_TTS_CHUNK_CHARS) || 900);
+const TTS_MAX_CHARS = Math.max(1000, Number(process.env.LTN_TTS_MAX_CHARS) || 200_000);
+const TTS_PARALLEL = Math.max(1, Number(process.env.LTN_TTS_PARALLEL) || 3);
+const TTS_TIMEOUT_MS = Math.max(10_000, Number(process.env.LTN_TTS_TIMEOUT_MS) || 120_000);
+const TTS_TEXT_FILE = /\.(txt|text|md|markdown|srt|vtt|csv)$/i;
+// nhà cung cấp chọn giọng theo ID (9Router: GET /audio/voices?provider=…&lang=vi)
+const TTS_VOICE_PROVIDERS = { "edge-tts": "edge-tts", el: "elevenlabs", elevenlabs: "elevenlabs", dg: "deepgram", deepgram: "deepgram", inworld: "inworld" };
+const TTS_FEMALE = /female|\bnữ\b|hoaimy|hoai-my|\bmy\b|linh|lan|mai|ngoc|thu|trang|nova|shimmer|alloy|aria|jenny/i;
+const TTS_MALE = /(?<!fe)male|\bnam\b|namminh|nam-minh|minh|duc|tuan|hung|onyx|echo|fable|guy|davis/i;
+
+async function ttsSourceText(src) {
+  if (!src || !existsSync(src)) throw new Error("Không thấy file cần đọc – cần đường dẫn tuyệt đối file trên máy.");
+  const ext = extname(src).toLowerCase();
+  if (TTS_TEXT_FILE.test(src)) {
+    let text = (await readFile(src, "utf8")).replace(/^\uFEFF/, "");
+    // phụ đề: bỏ số thứ tự + mốc thời gian
+    if (/\.(srt|vtt)$/i.test(ext)) text = text.replace(/^WEBVTT.*$/m, "").replace(/^\d+\s*$/gm, "").replace(/^[\d:.,]+\s*-->\s*[\d:.,]+.*$/gm, "");
+    if (/\.(md|markdown)$/i.test(ext)) text = stripMarkdown(text);
+    return text;
+  }
+  if (ext === ".docx") {
+    const parts = []; let start = 0; let offset = 0;
+    for (let guard = 0; guard < 5000; guard += 1) {
+      const page = await runSpreadsheetAudit(src, { action: "read", start, count: 100, max_chars: 60000, ...(offset ? { text_offset: offset } : {}) }, documentToolPath);
+      const blocks = Array.isArray(page?.blocks) ? page.blocks : [];
+      // đầu trang / chân trang (section…) không đọc – chỉ thân bài + bảng
+      for (const block of blocks) if (!String(block.id || "").startsWith("section")) parts.push({ text: String(block.text || ""), join: offset > 0 && block === blocks[0] });
+      const last = blocks[blocks.length - 1];
+      if (blocks.length === 1 && last?.text_truncated && last.next_text_offset) { offset = last.next_text_offset; continue; }
+      offset = 0;
+      if (page?.next_start === null || page?.next_start === undefined || page.next_start <= start) break;
+      start = page.next_start;
+    }
+    const out = [];
+    for (const part of parts) { if (part.join && out.length) out[out.length - 1] += part.text; else out.push(part.text); }
+    return out.join("\n");
+  }
+  if (ext === ".pdf") {
+    const info = await runSpreadsheetAudit(src, { action: "inspect" }, documentToolPath);
+    const total = Number(info?.page_count) || 0;
+    if (!total) throw new Error("PDF không có trang nào đọc được.");
+    const pages = []; let next = 1; let offset = 0; let empty = 0;
+    for (let guard = 0; guard < 2000 && next <= total; guard += 1) {
+      const want = Array.from({ length: Math.min(20, total - next + 1) }, (_, i) => next + i);
+      const page = await runSpreadsheetAudit(src, { action: "read", pages: want, max_chars: 60000, ...(offset ? { text_offset: offset } : {}) }, documentToolPath);
+      const blocks = Array.isArray(page?.blocks) ? page.blocks : [];
+      empty += Array.isArray(page?.empty_pages) ? page.empty_pages.length : 0;
+      if (!blocks.length) { next += want.length; offset = 0; continue; }
+      for (const block of blocks) {
+        if (offset && block === blocks[0] && pages.length) pages[pages.length - 1] += String(block.text || "");
+        else pages.push(String(block.text || ""));
+      }
+      const last = blocks[blocks.length - 1];
+      if (blocks.length === 1 && last.text_truncated && last.next_text_offset) { offset = last.next_text_offset; continue; }
+      offset = 0;
+      next = Number(last.page || next) + 1;
+    }
+    const text = pages.join("\n\n");
+    if (!text.trim() && empty) throw new Error("PDF này là ảnh scan (chưa có lớp chữ) nên chưa đọc thành tiếng được – cần nhận dạng chữ (OCR) trước.");
+    // PDF bẻ dòng giữa câu → nối lại (dòng sau bắt đầu bằng chữ thường = câu chưa hết); tiêu đề / đoạn mới giữ ngắt dòng
+    return text.replace(/([^\n.!?:;…"”])\n(?=\p{Ll})/gu, "$1 ");
+  }
+  throw new Error(`Chưa đọc thành tiếng được file ${ext || "này"} – lưu thành .docx, .pdf hoặc .txt rồi thử lại.`);
+}
+
+function stripMarkdown(text) {
+  return String(text)
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/^\s{0,3}#{1,6}\s+/gm, "")
+    .replace(/^\s*>\s?/gm, "")
+    .replace(/^\s*[-*+]\s+/gm, "")
+    .replace(/^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/gm, "")
+    .replace(/\|/g, ", ")
+    .replace(/(\*\*|__|\*|_|`|~~)(?=\S)([^*_`~\n]+?)\1/g, "$2");
+}
+
+// chữ đưa cho giọng đọc: bỏ link, emoji, ký tự làm hỏng SSML (một số nhà cung cấp chèn thẳng chữ vào SSML), gộp khoảng trắng;
+// dòng không có dấu câu cuối (tiêu đề, mục) thêm dấu chấm để giọng ngắt nghỉ, không đọc dính sang câu sau
+function speechText(raw) {
+  const vietnamese = /[ăâđêôơưáàảãạấầẩẫậắằẳẵặéèẻẽẹếềểễệíìỉĩịóòỏõọốồổỗộớờởỡợúùủũụứừửữựýỳỷỹỵ]/i.test(raw);
+  return String(raw || "")
+    .replace(/\r\n?/g, "\n")
+    .replace(/https?:\/\/\S+|www\.\S+/gi, " ")
+    .replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{FE0F}\u{200D}]/gu, "")
+    .replace(/&/g, vietnamese ? " và " : " and ")
+    .replace(/[<>{}\\]/g, " ")
+    .replace(/[•▪●◦■□►▶✓✔☐☑]/g, " ")
+    .replace(/[ \t\u00A0]+/g, " ")
+    .split("\n").map((line) => line.trim()).filter(Boolean)
+    .map((line) => (/[.!?…:;,"”’)\]]$/.test(line) ? line : `${line}.`))
+    .join("\n");
+}
+
+function speechChunks(text, max = TTS_CHUNK) {
+  const out = []; let cur = "";
+  const push = () => { if (cur.trim()) out.push(cur.trim()); cur = ""; };
+  const add = (piece) => { if (cur && cur.length + piece.length + 1 > max) push(); cur += (cur ? " " : "") + piece; };
+  for (const para of text.split(/\n+/)) {
+    // ranh giới câu = dấu câu + khoảng trắng (không cắt số thập phân 3.5, viết tắt dính chữ…)
+    const sentences = para.split(/(?<=[.!?…]["”’)\]]*)\s+/);
+    for (let sentence of sentences) {
+      sentence = sentence.trim();
+      while (sentence.length > max) {
+        // câu quá dài: cắt ở dấu phẩy / chấm phẩy, không có thì ở khoảng trắng
+        let cut = Math.max(sentence.lastIndexOf(", ", max), sentence.lastIndexOf("; ", max));
+        if (cut < max * 0.4) cut = sentence.lastIndexOf(" ", max);
+        if (cut < max * 0.3) cut = max - 1;
+        add(sentence.slice(0, cut + 1).trim()); push();
+        sentence = sentence.slice(cut + 1).trim();
+      }
+      if (sentence) add(sentence);
+    }
+  }
+  push();
+  return out;
+}
+
+function ttsGender(text) {
+  const t = String(text || "");
+  if (TTS_FEMALE.test(t) && !/(?<!fe)male\b/i.test(t)) return "female";
+  if (TTS_MALE.test(t)) return "male";
+  return "";
+}
+
+// danh sách giọng có thể dùng, xếp theo: giọng tiếng Việt > đúng giới tính > model đa ngôn ngữ tốt
+async function ttsCandidates(want) {
+  let items = [];
+  try { items = await discover("/models/tts"); } catch (error) { if ([401, 403].includes(error.status)) throw error; }
+  const voices = new Map();
+  const put = (voice) => { if (voice.model && !voices.has(voice.model)) voices.set(voice.model, voice); };
+  for (const item of items) put({ model: item.id, lang: String(item.lang || item.language || ""), gender: String(item.gender || ""), name: String(item.name || ""), combo: item.owned_by === "combo" });
+  // nhà cung cấp chọn giọng theo ID: hỏi danh sách giọng tiếng Việt (edge-tts luôn hỏi vì có sẵn trong 9Router, không cần khoá)
+  const providers = new Set(["edge-tts"]);
+  for (const item of items) { const prefix = String(item.id).split("/")[0]; if (TTS_VOICE_PROVIDERS[prefix]) providers.add(TTS_VOICE_PROVIDERS[prefix]); }
+  await Promise.all([...providers].map(async (provider) => {
+    try {
+      const payload = await gatewayCall(`/audio/voices?provider=${encodeURIComponent(provider)}&lang=vi`, { timeoutMs: 20_000 });
+      for (const voice of Array.isArray(payload?.data) ? payload.data : []) {
+        if (voice?.model) put({ model: String(voice.model), lang: String(voice.lang || "vi"), gender: String(voice.gender || ""), name: String(voice.name || voice.id || ""), listed: false });
+      }
+    } catch (error) { if (error.status === 401) throw error; /* nhà cung cấp chưa bật → bỏ qua */ }
+  }));
+  const wanted = want === "male" || want === "female" ? want : "";
+  const score = (voice) => {
+    const label = `${voice.model} ${voice.name}`;
+    const vi = /^vi\b|vi-vn/i.test(voice.lang) || /vi-VN|\/vi$|vietnam/i.test(label);
+    const gender = String(voice.gender || "").toLowerCase().startsWith("f") ? "female" : String(voice.gender || "").toLowerCase().startsWith("m") ? "male" : ttsGender(label);
+    return (vi ? 100 : 0) + (wanted && gender === wanted ? 30 : wanted && gender && gender !== wanted ? -30 : 0) +
+      (/multilingual|flash_v2_5|turbo_v2_5|eleven_v3/i.test(label) ? 20 : /gpt-4o-mini-tts|tts-1-hd/i.test(label) ? 15 : /tts-1/i.test(label) ? 10 : 0) +
+      (voice.combo ? 5 : 0);
+  };
+  return [...voices.values()].map((voice) => ({ ...voice, score: score(voice) })).sort((a, b) => b.score - a.score);
+}
+
+async function speakOnce(model, input) {
+  const payload = await gatewayCall("/audio/speech?response_format=json", { method: "POST", body: { model, input }, timeoutMs: TTS_TIMEOUT_MS, binary: true });
+  if (Buffer.isBuffer(payload)) return { bytes: payload, format: audioFormat(payload) || "mp3" };
+  const b64 = payload?.audio || payload?.b64_json || payload?.data?.[0]?.b64_json;
+  if (!b64) throw Object.assign(new Error("Gateway không trả âm thanh."), { status: 502 });
+  const bytes = Buffer.from(String(b64).replace(/^data:[^,]+,/, ""), "base64");
+  if (bytes.length < 200) throw Object.assign(new Error("Âm thanh trả về rỗng."), { status: 502 });
+  return { bytes, format: audioFormat(bytes) || String(payload?.format || "mp3").toLowerCase() };
+}
+
+function audioFormat(bytes) {
+  if (!bytes || bytes.length < 12) return "";
+  if (bytes.slice(0, 3).toString("latin1") === "ID3" || (bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0)) return "mp3";
+  if (bytes.slice(0, 4).toString("latin1") === "RIFF" && bytes.slice(8, 12).toString("latin1") === "WAVE") return "wav";
+  if (bytes.slice(0, 4).toString("latin1") === "OggS") return "ogg";
+  if (bytes.slice(4, 8).toString("latin1") === "ftyp") return "m4a";
+  if (bytes.slice(0, 4).toString("latin1") === "fLaC") return "flac";
+  return "";
+}
+
+// bỏ thẻ ID3v2 ở đầu (ghép nhiều đoạn mp3: chỉ giữ thẻ của đoạn đầu)
+function stripId3(bytes) {
+  if (bytes.length > 10 && bytes.slice(0, 3).toString("latin1") === "ID3") {
+    const size = ((bytes[6] & 0x7f) << 21) | ((bytes[7] & 0x7f) << 14) | ((bytes[8] & 0x7f) << 7) | (bytes[9] & 0x7f);
+    return bytes.subarray(10 + size + ((bytes[5] & 0x10) ? 10 : 0));
+  }
+  return bytes;
+}
+
+// khung MPEG Layer III tại vị trí i: { size, seconds } hoặc null
+const MP3_RATES = { 3: [44100, 48000, 32000], 2: [22050, 24000, 16000], 0: [11025, 12000, 8000] };
+const MP3_KBPS = { 3: [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320], 2: [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160] };
+function mp3Frame(bytes, i) {
+  if (i + 4 > bytes.length || bytes[i] !== 0xff || (bytes[i + 1] & 0xe0) !== 0xe0) return null;
+  const version = (bytes[i + 1] >> 3) & 3; const layer = (bytes[i + 1] >> 1) & 3;
+  const bitrateIndex = bytes[i + 2] >> 4; const rateIndex = (bytes[i + 2] >> 2) & 3; const padding = (bytes[i + 2] >> 1) & 1;
+  const rate = MP3_RATES[version]?.[rateIndex];
+  if (layer !== 1 || version === 1 || !rate || !bitrateIndex || bitrateIndex === 15) return null;
+  const samples = version === 3 ? 1152 : 576;
+  const size = Math.floor((samples / 8) * MP3_KBPS[version === 3 ? 3 : 2][bitrateIndex] * 1000 / rate) + padding;
+  return size >= 24 ? { size, seconds: samples / rate } : null;
+}
+
+// thời lượng mp3 (giây) = tổng thời lượng các khung – để tự kiểm tra file và báo người dùng
+function mp3Seconds(bytes) {
+  let i = 0; let seconds = 0;
+  for (let guard = 0; i + 4 <= bytes.length && guard < 5_000_000; guard += 1) {
+    if (i === 0 && bytes.slice(0, 3).toString("latin1") === "ID3") { i = bytes.length - stripId3(bytes).length; continue; }
+    const frame = mp3Frame(bytes, i);
+    if (!frame) { i += 1; continue; }
+    seconds += frame.seconds; i += frame.size;
+  }
+  return seconds;
+}
+
+// 1 đoạn mp3 → chỉ còn các khung âm thanh: bỏ thẻ ID3 và khung Xing / Info / VBRI ở đầu (khung này ghi tổng số khung của RIÊNG đoạn đó –
+// ghép nhiều đoạn mà giữ lại thì có trình phát hiện sai thời lượng / dừng sớm)
+function mp3Body(bytes) {
+  let body = stripId3(bytes);
+  const frame = mp3Frame(body, 0);
+  if (frame && /Xing|Info|VBRI/.test(body.subarray(0, Math.min(frame.size, 64)).toString("latin1"))) body = body.subarray(frame.size);
+  return body;
+}
+
+function ttsOutputPath(args, src) {
+  const given = String(args.output_path || "").trim();
+  let out = given ? (isAbsolute(given) ? given : resolvePath(process.cwd(), given)) : "";
+  if (!out) {
+    // không có nơi lưu: để cạnh file gốc (tên.mp3, không ghi đè); đọc đoạn chữ thì cần output_path
+    if (!src) throw new Error("Thiếu output_path (nơi lưu file .mp3 trong thư mục làm việc).");
+    out = join(dirname(src), `${basename(src, extname(src))}.mp3`);
+  }
+  if (!/\.(mp3|wav|m4a|ogg)$/i.test(out)) out += ".mp3";
+  return out;
+}
+
+async function textToSpeech(args = {}, ctx = {}) {
+  const progress = typeof ctx.progress === "function" ? ctx.progress : () => {};
+  const startedAt = Date.now();
+  const src = String(args.source_path || "").trim();
+  let raw = src ? await ttsSourceText(src) : String(args.text || "");
+  const text = speechText(raw);
+  raw = "";
+  if (!text.trim()) return { ok: false, error: src ? "File không có chữ để đọc." : "Thiếu nội dung cần đọc: truyền source_path (file) hoặc text." };
+  if (text.length > TTS_MAX_CHARS) return { ok: false, error: `Văn bản dài ${text.length.toLocaleString("vi-VN")} ký tự, quá giới hạn ${TTS_MAX_CHARS.toLocaleString("vi-VN")} ký tự mỗi lần (khoảng ${Math.round(TTS_MAX_CHARS / 900)} phút nghe).`, advice: "Hỏi người dùng muốn đọc phần nào (chương / trang), rồi gọi lại với đoạn đó." };
+  const chunks = speechChunks(text);
+  const explicit = String(args.voice || "").trim();
+  const wantGender = /\bnam\b|male|đàn ông|con trai/i.test(explicit) && !/female|\bnữ\b/i.test(explicit) ? "male" : "female";
+  progress("Đang chọn giọng đọc", 0.05);
+  let candidates;
+  if (explicit.includes("/")) candidates = [{ model: explicit, lang: "", gender: "", name: explicit, score: 0 }];
+  else {
+    try { candidates = await ttsCandidates(wantGender); } catch (error) {
+      if (error.status === 401) return { ok: false, status: 401, error: error.message };
+      return { ok: false, status: error.status, error: error.message };
+    }
+  }
+  // ID / tên giọng người dùng nói đích danh (vd vi-VN-NamMinhNeural) → lên đầu
+  if (explicit && !explicit.includes("/")) {
+    const key = explicit.toLowerCase();
+    const hit = candidates.findIndex((voice) => voice.model.toLowerCase().endsWith(`/${key}`) || voice.name.toLowerCase() === key);
+    if (hit > 0) candidates.unshift(candidates.splice(hit, 1)[0]);
+  }
+  if (!candidates.length) {
+    return { ok: false, error: "Máy chủ SIMI chưa có giọng đọc (text-to-speech) nào cho tài khoản này.", advice: "Báo người dùng 1 câu: tính năng đọc thành giọng nói chưa được bật trên máy chủ – nhờ quản trị bật một nhà cung cấp giọng đọc có giọng tiếng Việt trong 9Router. Không tự viết script hay cài thư viện giọng nói." };
+  }
+  const errors = [];
+  // thử giọng tốt nhất trên đoạn đầu; lỗi thì sang giọng kế tiếp (tối đa 4) – giọng đọc được đoạn đầu thì dùng cho cả bài
+  let chosen = null; let first = null;
+  for (const voice of candidates.slice(0, 4)) {
+    try { first = await speakOnce(voice.model, chunks[0]); chosen = voice; break; } catch (error) {
+      errors.push({ model: voice.model, status: error.status, error: String(error.message).slice(0, 200) });
+      if (error.status === 401) return { ok: false, status: 401, error: error.message };
+    }
+  }
+  if (!chosen) {
+    const denied = errors.filter((entry) => [403, 429].includes(entry.status));
+    if (denied.length && denied.length === errors.length) {
+      return { ok: false, status: denied[0].status, error: denied[0].error, errors, advice: "Báo người dùng 1 câu: dịch vụ giọng đọc đang từ chối (lý do trong error) – nhờ quản trị kiểm tra nhà cung cấp giọng đọc trên 9Router; không tự thử lại." };
+    }
+    return { ok: false, error: "Chưa đọc được: các giọng trên máy chủ đều lỗi.", errors, advice: "Báo người dùng 1 câu lý do chính và gợi ý thử lại sau ít phút; không tự viết script." };
+  }
+  const parts = new Array(chunks.length); parts[0] = first;
+  let done = 1; let failed = null;
+  const queue = chunks.map((_, index) => index).slice(1);
+  const worker = async () => {
+    while (queue.length && !failed) {
+      const index = queue.shift();
+      for (let attempt = 0; attempt < 3 && !parts[index] && !failed; attempt += 1) {
+        try { parts[index] = await speakOnce(chosen.model, chunks[index]); } catch (error) {
+          // 401/403/429 hoặc lỗi lần cuối → dừng cả bài (không ghép file thiếu đoạn)
+          if ([401, 403, 429].includes(error.status) || attempt === 2) failed = { index, error };
+          else await new Promise((resolve) => setTimeout(resolve, 1500 * (attempt + 1)));
+        }
+      }
+      done += parts[index] ? 1 : 0;
+      progress(`Đang đọc đoạn ${done}/${chunks.length}`, 0.1 + 0.8 * (done / chunks.length));
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(TTS_PARALLEL, Math.max(1, queue.length)) }, worker));
+  if (failed) return { ok: false, status: failed.error.status, error: `Đọc tới đoạn ${failed.index + 1}/${chunks.length} thì lỗi: ${String(failed.error.message).slice(0, 200)}`, advice: "Báo người dùng 1 câu và gợi ý thử lại sau ít phút." };
+
+  progress("Đang ghép file", 0.92);
+  let outPath = ttsOutputPath(args, src);
+  for (let n = 2; existsSync(outPath); n += 1) outPath = outPath.replace(/(?:-\d+)?(\.\w+)$/, `-${n}$1`);
+  await mkdir(dirname(outPath), { recursive: true });
+  const formats = new Set(parts.map((part) => part.format));
+  let note = "";
+  if (formats.size === 1 && formats.has("mp3")) {
+    if (!/\.mp3$/i.test(outPath)) outPath = outPath.replace(/\.\w+$/, ".mp3");
+    await writeFile(outPath, Buffer.concat(parts.map((part) => mp3Body(part.bytes))));
+  } else if (await hasFfmpeg()) {
+    // nhà cung cấp trả wav / ogg… → ghép + đổi sang mp3 bằng ffmpeg
+    const tmp = await mkdtemp(join(tmpdir(), "simi-tts-"));
+    try {
+      const list = [];
+      for (let index = 0; index < parts.length; index += 1) { const file = join(tmp, `p${String(index).padStart(4, "0")}.${parts[index].format || "bin"}`); await writeFile(file, parts[index].bytes); list.push(`file '${file.replace(/'/g, "'\\''")}'`); }
+      await writeFile(join(tmp, "list.txt"), list.join("\n"));
+      if (!/\.mp3$/i.test(outPath)) outPath = outPath.replace(/\.\w+$/, ".mp3");
+      await execFileAsync(process.env.LTN_FFMPEG_PATH || "ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", join(tmp, "list.txt"), "-vn", "-ac", "1", "-b:a", "64k", outPath], 10 * 60_000);
+    } finally { await rm(tmp, { recursive: true, force: true }).catch(() => {}); }
+  } else if (parts.length === 1) {
+    outPath = outPath.replace(/\.\w+$/, `.${parts[0].format || "mp3"}`);
+    await writeFile(outPath, parts[0].bytes);
+    note = ` (định dạng ${parts[0].format} – máy chưa có ffmpeg để đổi sang mp3)`;
+  } else {
+    return { ok: false, error: `Giọng ${chosen.model} trả âm thanh dạng ${[...formats].join("/")}, cần ffmpeg để ghép thành 1 file.`, advice: "Báo người dùng cài ffmpeg (Windows: winget install Gyan.FFmpeg; macOS: brew install ffmpeg) rồi thử lại." };
+  }
+  const saved = await readFile(outPath);
+  const seconds = /\.mp3$/i.test(outPath) ? mp3Seconds(saved) : 0;
+  // tự kiểm tra: file đọc được, thời lượng hợp lý với độ dài chữ (giọng đọc ~12–22 ký tự / giây)
+  const expected = text.length / 16;
+  const suspicious = seconds > 0 && (seconds < expected * 0.35 || seconds > expected * 3);
+  const minutes = seconds ? `${Math.floor(seconds / 60)} phút ${String(Math.round(seconds % 60)).padStart(2, "0")} giây` : "";
+  return {
+    ok: true,
+    path: outPath,
+    voice: chosen.model,
+    vietnamese_voice: chosen.score >= 100,
+    chunks: chunks.length,
+    characters: text.length,
+    duration_seconds: Math.round(seconds),
+    bytes: saved.length,
+    ms: Date.now() - startedAt,
+    reply: `Đã tạo file giọng đọc${minutes ? ` dài ${minutes}` : ""}${note}: ${outPath}${chosen.score >= 100 ? "" : " – máy chủ chưa có giọng tiếng Việt nên dùng giọng đa ngôn ngữ, phát âm có thể chưa chuẩn"}.`,
+    advice: suspicious
+      ? "Thời lượng file lệch nhiều so với độ dài văn bản – báo người dùng nghe thử đoạn đầu và cuối, nếu thiếu thì thử lại."
+      : "Trả lời thật ngắn: 1 câu kèm đường dẫn file (app hiện trình phát), nêu giọng đã dùng và thời lượng. Không tóm tắt nội dung, không đọc lại văn bản."
+  };
+}
+
 // ---------- thao tác trang (DOM) ----------
 let currentTab = null;
 
@@ -1876,6 +2267,7 @@ async function callTool(name, args = {}, ctx = {}) {
   if (name === "web_fetch") return webFetch(args);
   if (name === "image_generate") return imageGenerate(args, ctx);
   if (name === "audio_transcribe") return audioTranscribe(args);
+  if (name === "text_to_speech") return textToSpeech(args, ctx);
   if (name === "image_retouch") return imageRetouch(args);
   if (name === "browser_snapshot") return browserSnapshot(args);
   if (name === "browser_act") return browserAct(args);
